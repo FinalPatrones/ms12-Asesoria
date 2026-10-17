@@ -11,7 +11,7 @@ Microservicio de **Acciones UD**, plataforma web de day trading del proyecto fin
 | Lenguaje / framework | Python · Django (Django REST Framework) |
 | Almacenamiento | db01 PostgreSQL (`bd_asesoria`) |
 | Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Sin código: solo documentación inicial |
+| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
 
 ## Qué hace
 
@@ -69,6 +69,19 @@ Algunos inversionistas operan con el acompañamiento de un comisionista, que pro
 
 - **PV-08:** alcance del escenario 6 tras la negociación con el cliente.
 - Aun si se recorta, el estado "Firmada por Comisionista" y la división 60/40 de comisiones aparecen en el enunciado fuera del escenario.
+
+## Ejecución local
+
+Esqueleto generado con `django-admin startproject config .` (Django 6.1.2) y la app `asesoria`.
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py test        # pruebas
+python manage.py runserver   # levanta el servicio en http://localhost:8000
+```
+
+Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (PostgreSQL) se configura al implementar.
 
 ## Referencias
 
