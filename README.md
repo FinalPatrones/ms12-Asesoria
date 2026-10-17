@@ -1,0 +1,76 @@
+# ms12 — Asesoría (condicional)
+
+Microservicio de **Acciones UD**, plataforma web de day trading del proyecto final de *Diseño Arquitectural de Software y Patrones* (Universidad Distrital).
+
+> ⚠️ **Servicio condicional.** Su alcance depende de la negociación del **escenario 6** (comisionistas) con el cliente: nivel de acceso del comisionista y si el acuerdo es continuo o puntual.
+
+| Campo | Valor |
+|---|---|
+| ID | ms12 |
+| Dominio | Cuenta |
+| Lenguaje / framework | Python · Django (Django REST Framework) |
+| Almacenamiento | db01 PostgreSQL (`bd_asesoria`) |
+| Contratos | [contratos.md](contratos.md) (borrador) |
+| Estado | Sin código: solo documentación inicial |
+
+## Qué hace
+
+Gestiona la relación entre **inversionistas y comisionistas**: asociación, propuestas de estrategia, aprobación del cliente y firma de órdenes.
+
+- Catálogo de comisionistas certificados.
+- Asociación cliente–comisionista en el registro o desde el perfil; tipo de acuerdo continuo o puntual (por negociar).
+- Autorización por objeto: cada comisionista ve únicamente a sus clientes.
+- Consulta del perfil de inversión del cliente (riesgo y objetivos).
+- Propuestas de estrategia compuestas por varias órdenes, con aprobación de un clic por parte del cliente.
+- Firma de las órdenes por el comisionista y envío a ms04 mediante `OrdenFirmada`.
+- Revisión de las órdenes que el cliente envía antes de su ejecución.
+- Generación de órdenes a nombre del cliente cuando este lo autorizó.
+
+## Para qué lo hace
+
+Algunos inversionistas operan con el acompañamiento de un comisionista, que propone estrategias y firma órdenes a cambio de una parte de la comisión. Esa relación tiene reglas de autorización delicadas (un comisionista nunca debe ver a clientes ajenos) y una separación de funciones que soporta el no repudio (el comisionista propone y firma; el cliente aprueba). ms12 encapsula todo eso **fuera del núcleo de órdenes**: ms04 solo recibe `OrdenFirmada`, y si el escenario 6 se recorta, el servicio se retira sin modificar el núcleo.
+
+## Cómo lo hace
+
+**Stack previsto**
+
+- Django + **Django REST Framework**, con permisos por objeto mediante `django-guardian` o `rules`, para expresar en un solo lugar que "este comisionista solo ve a sus clientes".
+- Cliente de RabbitMQ para publicar y consumir eventos.
+
+**Flujo de una propuesta**
+
+1. El comisionista crea una propuesta con varias órdenes (`PropuestaCreada`).
+2. El cliente la aprueba con un clic (`PropuestaAprobada`) o la rechaza.
+3. El comisionista firma las órdenes; ms12 publica `OrdenFirmada` y ms04 continúa el ciclo de vida de la orden.
+
+**Revisión de órdenes del cliente:** ms12 consume `OrdenCreada` de ms04 para listar las órdenes que el comisionista debe revisar.
+
+**Datos**
+
+| Almacén | Contenido |
+|---|---|
+| db01 · `bd_asesoria` | asociaciones, perfiles de inversión, propuestas, firmas, outbox |
+
+**Eventos**
+
+- Publica: `AsociacionCreada`, `PropuestaCreada`, `PropuestaAprobada`, `OrdenFirmada`.
+- Consume: `OrdenCreada` (ms04).
+
+**Principios de diseño**
+
+| Principio | Qué facilita |
+|---|---|
+| Autorización a nivel de objeto | Las reglas de acceso del comisionista viven en un solo lugar. |
+| Separación de funciones | El comisionista propone y firma; el cliente aprueba. |
+| Desacoplamiento del núcleo | ms04 no conoce las reglas de asesoría. |
+| Aislamiento del alcance | Si el escenario 6 se recorta, el servicio se retira sin tocar ms04. |
+
+## Pendientes
+
+- **PV-08:** alcance del escenario 6 tras la negociación con el cliente.
+- Aun si se recorta, el estado "Firmada por Comisionista" y la división 60/40 de comisiones aparecen en el enunciado fuera del escenario.
+
+## Referencias
+
+- Catálogo de arquitectura, sección 2.3.
+- [contratos.md](contratos.md)
