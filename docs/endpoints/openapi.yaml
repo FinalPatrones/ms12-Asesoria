@@ -36,7 +36,7 @@ info:
     name: Uso académico (Universidad Distrital)
 
 servers:
-  - url: https://api.accionesud.local/api
+  - url: https://accionesud.online/api
     description: Pasarela pública (inf01 / Nginx). Prefijo /api, requiere JWT.
   - url: http://localhost:8000
     description: Entorno local (python manage.py runserver)
