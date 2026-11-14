@@ -6,3 +6,6 @@ db.sqlite3
 .env
 /staticfiles/
 /media/
+
+# Borradores de PR (repositorios/CLAUDE.md §3)
+docs/pr/

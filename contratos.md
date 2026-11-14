@@ -19,6 +19,9 @@
 | POST | `/asesoria/propuestas/{id}/rechazar` | JWT · inversionista | Rechazo de la propuesta. |
 | GET | `/asesoria/ordenes/por-revisar` | JWT · comisionista | Órdenes de clientes pendientes de revisión. |
 | POST | `/asesoria/ordenes/{id}/firmar` | JWT · comisionista | Firma del comisionista; publica `OrdenFirmada`. |
+| GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `200 { vigente: true \| false }`. ms01 lo usa para dejar que el comisionista vea la foto de perfil de sus clientes (AUD-232, 14-nov). Debe responder en < 500 ms. |
+
+> **Avatar (AUD-232):** `/comisionistas` y `/asesoria/clientes` incluyen por persona `avatar: { color, url }` (`url` = `/api/usuarios/{id}/avatar`, servida por ms01). La foto del comisionista la ve cualquier usuario autenticado; la del cliente, solo su comisionista con asociación vigente.
 
 > `/comisionistas/me/liquidaciones` pertenece a ms06. En inf01, `/api/comisionistas` va a ms12 salvo esa subruta.
 
