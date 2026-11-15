@@ -1,0 +1,424 @@
+"""API de ms12 · Asesoría (escenario 6, AUD-190/213/224).
+
+inf01 publica ``/api/comisionistas/*`` → ``/comisionistas/*`` y ``/api/asesoria/*`` →
+``/asesoria/*`` después de validar el JWT con ms01, y entrega ``X-Usuario-Id`` y
+``X-Usuario-Roles``. La autorización por objeto vive aquí: el inversionista solo ve su
+asociación; el comisionista, solo a sus clientes vigentes (404 si no es suyo, para no
+revelar si existe).
+"""
+import json
+import uuid
+from functools import wraps
+
+from django.conf import settings
+from django.db.models import Count, Q
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.csrf import csrf_exempt
+
+from .models import Asociacion, Bitacora, Mensaje, OrdenFirmada, PerfilComisionista, Plan
+from .servicios import externos, reglas
+from .servicios.sobre import iso
+
+INVERSIONISTA = 'INVERSIONISTA'
+COMISIONISTA = 'COMISIONISTA'
+LIMITE_MENSAJES = 200
+
+
+def error(estado: int, codigo: str, mensaje: str, **extra) -> JsonResponse:
+    return JsonResponse({'error': codigo, 'mensaje': mensaje, **extra}, status=estado)
+
+
+def _uuid(valor) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(valor)) if valor else None
+    except ValueError:
+        return None
+
+
+def _cuerpo(request) -> dict | None:
+    if not request.body:
+        return {}
+    try:
+        datos = json.loads(request.body)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return datos if isinstance(datos, dict) else None
+
+
+def autenticado(*roles: str, metodos: tuple[str, ...] = ('GET',)):
+    """Exige sesión (401) y alguno de los roles (403); deja ``request.usuario`` y ``request.roles``."""
+
+    def decorador(vista):
+        @csrf_exempt
+        @wraps(vista)
+        def envuelta(request, *args, **kwargs):
+            if request.method not in metodos:
+                return error(405, 'METODO_NO_PERMITIDO', f'Use {" o ".join(metodos)}')
+            usuario = _uuid(request.headers.get('X-Usuario-Id'))
+            if usuario is None:
+                return error(401, 'NO_AUTENTICADO', 'Falta la sesión.')
+            request.usuario = usuario
+            request.roles = {r.strip() for r in request.headers.get('X-Usuario-Roles', '').split(',') if r.strip()}
+            if roles and not request.roles & set(roles):
+                return error(403, 'SIN_PERMISO', f'Solo para: {", ".join(roles)}.')
+            if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+                request.datos = _cuerpo(request)
+                if request.datos is None:
+                    return error(400, 'JSON_INVALIDO', 'El cuerpo no es un objeto JSON.')
+            try:
+                return vista(request, *args, **kwargs)
+            except reglas.ReglaAsesoria as exc:
+                return error(exc.estado, exc.codigo, str(exc), **({'errores': exc.campos} if exc.campos else {}))
+            except externos.ServicioNoDisponible as exc:
+                return error(503, 'SERVICIO_NO_DISPONIBLE', str(exc))
+        return envuelta
+    return decorador
+
+
+# ---------------------------------------------------------------- representación
+
+def _dinero(valor) -> str:
+    return f'{valor:.2f}'
+
+
+def perfil_json(perfil: PerfilComisionista | None) -> dict:
+    p = perfil or PerfilComisionista()
+    return {'titular': p.titular, 'biografia': p.biografia, 'experienciaAnios': p.experiencia_anios,
+            'estilo': p.estilo, 'especialidades': p.especialidades, 'mercados': p.mercados, 'idiomas': p.idiomas,
+            'aceptaClientes': p.acepta_clientes}
+
+
+def _estadisticas(ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
+    por_clientes = dict(Asociacion.objects.filter(comisionista_id__in=ids, estado=Asociacion.Estado.VIGENTE)
+                    .values_list('comisionista_id').annotate(n=Count('id')))
+    por_ordenes = dict(OrdenFirmada.objects.filter(asociacion__comisionista_id__in=ids)
+                   .values_list('asociacion__comisionista_id').annotate(n=Count('orden_id')))
+    por_planes = {fila['asociacion__comisionista_id']: fila for fila in Plan.objects
+              .filter(asociacion__comisionista_id__in=ids).values('asociacion__comisionista_id')
+              .annotate(aprobados=Count('id', filter=Q(estado=Plan.Estado.APROBADO)),
+                        respondidos=Count('id', filter=Q(estado__in=[Plan.Estado.APROBADO, Plan.Estado.RECHAZADO])))}
+    return {i: {'clientesVigentes': por_clientes.get(i, 0), 'ordenesFirmadas': por_ordenes.get(i, 0),
+                'planesAprobados': por_planes.get(i, {}).get('aprobados', 0),
+                'planesRespondidos': por_planes.get(i, {}).get('respondidos', 0)} for i in ids}
+
+
+def comisionista_json(c: dict, perfil: PerfilComisionista | None, estadisticas: dict) -> dict:
+    return {'id': c['id'], 'nombre': c['nombre'], 'apellido': c['apellido'], 'certificacion': c.get('certificacion'),
+            'desde': c.get('desde'), 'perfil': perfil_json(perfil), 'estadisticas': estadisticas}
+
+
+def asociacion_json(a: Asociacion, contraparte: dict | None = None) -> dict:
+    datos = {'id': str(a.id), 'inversionistaId': str(a.inversionista_id), 'comisionistaId': str(a.comisionista_id),
+             'estado': a.estado, 'montoAutorizado': _dinero(a.monto_autorizado), 'montoUsado': _dinero(a.monto_usado),
+             'montoDisponible': _dinero(a.disponible), 'creadaEn': iso(a.creada_en),
+             'terminadaEn': iso(a.terminada_en) if a.terminada_en else None}
+    if contraparte is not None:
+        datos.update(contraparte)
+    return datos
+
+
+def plan_json(p: Plan) -> dict:
+    return {'id': str(p.id), 'asociacionId': str(p.asociacion_id),
+            'inversionistaId': str(p.asociacion.inversionista_id),
+            'comisionistaId': str(p.asociacion.comisionista_id), 'titulo': p.titulo,
+            'justificacion': p.justificacion, 'estado': p.estado, 'totalEstimado': _dinero(p.total_estimado),
+            'creadoEn': iso(p.creado_en), 'venceEn': iso(p.vence_en),
+            'respondidoEn': iso(p.respondido_en) if p.respondido_en else None,
+            'motivoRechazo': p.motivo_rechazo or None,
+            'items': [{'ticker': i.ticker, 'mercadoCodigo': i.mercado_codigo, 'lado': i.lado, 'tipo': i.tipo_orden,
+                       'cantidad': int(i.cantidad),
+                       'precioLimite': _dinero(i.precio_limite) if i.precio_limite is not None else None,
+                       'totalEstimado': _dinero(i.total_estimado), 'ordenId': str(i.orden_id) if i.orden_id else None}
+                      for i in p.items.all()]}
+
+
+def orden_json(o: OrdenFirmada, ms04: dict | None) -> dict:
+    return {'ordenId': str(o.orden_id), 'inversionistaId': str(o.asociacion.inversionista_id),
+            'comisionistaId': str(o.asociacion.comisionista_id), 'origen': o.origen,
+            'planId': str(o.plan_id) if o.plan_id else None, 'ticker': o.ticker, 'lado': o.lado, 'tipo': o.tipo_orden,
+            'cantidad': int(o.cantidad), 'totalEstimado': _dinero(o.total_estimado), 'firmadaEn': iso(o.firmada_en),
+            # Estado en ms04 (null si ms04 aún no la registró o no respondió).
+            'estado': ms04.get('estado') if ms04 else None, 'motivo': ms04.get('motivo') if ms04 else None,
+            'cantidadEjecutada': ms04.get('cantidadEjecutada') if ms04 else None,
+            'precioPromedio': ms04.get('precioPromedio') if ms04 else None}
+
+
+def mensaje_json(m: Mensaje) -> dict:
+    return {'id': m.id, 'autorId': str(m.autor_id), 'autorRol': m.autor_rol, 'texto': m.texto,
+            'creadoEn': iso(m.creado_en), 'leidoEn': iso(m.leido_en) if m.leido_en else None}
+
+
+def _no_leidos(asociacion: Asociacion, lector: uuid.UUID) -> int:
+    return asociacion.mensajes.filter(leido_en__isnull=True).exclude(autor_id=lector).count()
+
+
+# ---------------------------------------------------------------- catálogo
+
+@autenticado()
+def catalogo(request):
+    lista = externos.comisionistas()
+    ids = [uuid.UUID(c['id']) for c in lista]
+    perfiles = {p.usuario_id: p for p in PerfilComisionista.objects.filter(usuario_id__in=ids)}
+    stats = _estadisticas(ids)
+    return JsonResponse({'comisionistas': [comisionista_json(c, perfiles.get(uuid.UUID(c['id'])),
+                                                             stats[uuid.UUID(c['id'])]) for c in lista]})
+
+
+@autenticado()
+def detalle_comisionista(request, comisionista_id):
+    c = externos.comisionista(comisionista_id)
+    if c is None:
+        return error(404, 'NO_ENCONTRADO', 'El comisionista no existe o no tiene certificación vigente.')
+    perfil = PerfilComisionista.objects.filter(usuario_id=comisionista_id).first()
+    return JsonResponse(comisionista_json(c, perfil, _estadisticas([comisionista_id])[comisionista_id]))
+
+
+@autenticado(COMISIONISTA, metodos=('GET', 'PUT'))
+def mi_perfil(request):
+    perfil, _ = PerfilComisionista.objects.get_or_create(usuario_id=request.usuario)
+    if request.method == 'PUT':
+        _actualizar_perfil(perfil, request.datos)
+    return JsonResponse(perfil_json(perfil))
+
+
+def _lista_textos(valor, campo: str, errores: dict, maximo: int = 10) -> list[str]:
+    if not isinstance(valor, list) or len(valor) > maximo or not all(isinstance(v, str) and 0 < len(v) <= 40
+                                                                      for v in valor):
+        errores[campo] = f'lista de hasta {maximo} textos de 1 a 40 caracteres'
+        return []
+    return [v.strip() for v in valor]
+
+
+def _actualizar_perfil(perfil: PerfilComisionista, d: dict) -> None:
+    errores = {}
+    titular = str(d.get('titular', perfil.titular)).strip()
+    biografia = str(d.get('biografia', perfil.biografia)).strip()
+    experiencia = d.get('experienciaAnios', perfil.experiencia_anios)
+    estilo = d.get('estilo', perfil.estilo)
+    if len(titular) > 120:
+        errores['titular'] = 'hasta 120 caracteres'
+    if len(biografia) > 2000:
+        errores['biografia'] = 'hasta 2000 caracteres'
+    if not isinstance(experiencia, int) or isinstance(experiencia, bool) or not 0 <= experiencia <= 60:
+        errores['experienciaAnios'] = 'entero de 0 a 60'
+    if estilo not in PerfilComisionista.Estilo.values:
+        errores['estilo'] = ' | '.join(PerfilComisionista.Estilo.values)
+    listas = {campo: _lista_textos(d.get(campo, getattr(perfil, atributo)), campo, errores)
+              for campo, atributo in (('especialidades', 'especialidades'), ('mercados', 'mercados'),
+                                      ('idiomas', 'idiomas'))}
+    acepta = d.get('aceptaClientes', perfil.acepta_clientes)
+    if not isinstance(acepta, bool):
+        errores['aceptaClientes'] = 'true o false'
+    if errores:
+        raise reglas.ReglaAsesoria('DATOS_INVALIDOS', 'Perfil inválido', 400, errores)
+    perfil.titular, perfil.biografia, perfil.experiencia_anios, perfil.estilo = titular, biografia, experiencia, estilo
+    perfil.especialidades, perfil.mercados, perfil.idiomas = (listas['especialidades'], listas['mercados'],
+                                                              listas['idiomas'])
+    perfil.acepta_clientes = acepta
+    perfil.save()
+
+
+# ---------------------------------------------------------------- inversionista
+
+def _contraparte_comisionista(a: Asociacion) -> dict:
+    c = externos.comisionista(a.comisionista_id)
+    perfil = PerfilComisionista.objects.filter(usuario_id=a.comisionista_id).first()
+    return {'comisionista': comisionista_json(c, perfil, _estadisticas([a.comisionista_id])[a.comisionista_id])
+            if c else {'id': str(a.comisionista_id), 'nombre': None, 'apellido': None, 'perfil': perfil_json(perfil)}}
+
+
+@autenticado(INVERSIONISTA, metodos=('GET', 'PATCH', 'DELETE'))
+def mi_asociacion(request):
+    a = reglas.vigente_de_inversionista(request.usuario)
+    if a is None:
+        return error(404, 'SIN_ASOCIACION', 'No tiene comisionista.')
+    if request.method == 'PATCH':
+        if 'montoAutorizado' not in request.datos:
+            return error(400, 'DATOS_INVALIDOS', 'Falta montoAutorizado', errores={'montoAutorizado': 'obligatorio'})
+        a = reglas.cambiar_monto(a, request.usuario, request.datos['montoAutorizado'])
+    elif request.method == 'DELETE':
+        a = reglas.terminar(a, request.usuario, str(request.datos.get('motivo') or '').strip())
+        return JsonResponse(asociacion_json(a))
+    reglas.vencer_planes(a.planes.all())
+    return JsonResponse(asociacion_json(a, {**_contraparte_comisionista(a),
+                                            'mensajesNoLeidos': _no_leidos(a, request.usuario),
+                                            'planesPendientes': a.planes.filter(estado=Plan.Estado.PENDIENTE).count()}))
+
+
+@autenticado(INVERSIONISTA, metodos=('POST',))
+def elegir(request):
+    d = request.datos
+    comisionista = _uuid(d.get('comisionistaId'))
+    errores = {}
+    if comisionista is None:
+        errores['comisionistaId'] = 'UUID obligatorio'
+    if d.get('aceptaTerminos') is not True:
+        errores['aceptaTerminos'] = 'debe aceptar que el comisionista opere con su cuenta'
+    if 'montoAutorizado' not in d:
+        errores['montoAutorizado'] = 'obligatorio'
+    if errores:
+        return error(400, 'DATOS_INVALIDOS', 'Datos inválidos', errores=errores)
+    a = reglas.elegir(request.usuario, comisionista, d['montoAutorizado'])
+    return JsonResponse(asociacion_json(a), status=201)
+
+
+# ---------------------------------------------------------------- comisionista
+
+def _cliente(request, cliente_id) -> Asociacion:
+    a = reglas.vigente_con_cliente(request.usuario, cliente_id)
+    if a is None:
+        raise reglas.ReglaAsesoria('NO_ENCONTRADO', 'No es su cliente.', 404)
+    return a
+
+
+@autenticado(COMISIONISTA)
+def clientes(request):
+    lista = Asociacion.objects.filter(comisionista_id=request.usuario, estado=Asociacion.Estado.VIGENTE) \
+        .order_by('creada_en')
+    return JsonResponse({'clientes': [asociacion_json(a, {
+        'clienteNombre': externos.nombre_cliente(a.inversionista_id),
+        'mensajesNoLeidos': _no_leidos(a, request.usuario),
+        'planesPendientes': a.planes.filter(estado=Plan.Estado.PENDIENTE, vence_en__gt=timezone.now()).count(),
+        'ordenesFirmadas': a.ordenes.count()}) for a in lista]})
+
+
+@autenticado(COMISIONISTA)
+def cliente(request, cliente_id):
+    a = _cliente(request, cliente_id)
+    reglas.vencer_planes(a.planes.all())
+    return JsonResponse(asociacion_json(a, {'clienteNombre': externos.nombre_cliente(a.inversionista_id),
+                                            'mensajesNoLeidos': _no_leidos(a, request.usuario),
+                                            'planesPendientes': a.planes.filter(estado=Plan.Estado.PENDIENTE).count()}))
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def operar(request, cliente_id):
+    a = _cliente(request, cliente_id)
+    resultado, objeto = reglas.operar(a, request.usuario, request.datos)
+    cuerpo = {'resultado': resultado}
+    if resultado == 'FIRMADA':
+        cuerpo['orden'] = orden_json(objeto, None)
+    else:
+        cuerpo['plan'] = plan_json(objeto)
+    a.refresh_from_db()
+    cuerpo['asociacion'] = asociacion_json(a)
+    return JsonResponse(cuerpo, status=201)
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def nuevo_plan(request, cliente_id):
+    a = _cliente(request, cliente_id)
+    return JsonResponse(plan_json(reglas.crear_plan(a, request.usuario, request.datos)), status=201)
+
+
+# ---------------------------------------------------------------- planes, órdenes y bitácora
+
+def _asociaciones_visibles(request):
+    """Las del usuario según su rol; ``?cliente=`` (comisionista) o ``?todas=1`` filtran."""
+    if COMISIONISTA in request.roles:
+        qs = Asociacion.objects.filter(comisionista_id=request.usuario)
+        cliente_id = _uuid(request.GET.get('cliente'))
+        return qs.filter(inversionista_id=cliente_id) if cliente_id else qs
+    if INVERSIONISTA in request.roles:
+        qs = Asociacion.objects.filter(inversionista_id=request.usuario)
+        return qs if request.GET.get('todas') == '1' else qs.filter(estado=Asociacion.Estado.VIGENTE)
+    return Asociacion.objects.none()
+
+
+@autenticado(INVERSIONISTA, COMISIONISTA)
+def planes(request):
+    qs = Plan.objects.filter(asociacion__in=_asociaciones_visibles(request))
+    reglas.vencer_planes(qs)
+    estado = request.GET.get('estado')
+    if estado:
+        qs = qs.filter(estado=estado)
+    qs = qs.select_related('asociacion').prefetch_related('items').order_by('-creado_en')[:100]
+    return JsonResponse({'planes': [plan_json(p) for p in qs]})
+
+
+def _plan_visible(request, plan_id) -> Plan:
+    plan = Plan.objects.select_related('asociacion').filter(pk=plan_id,
+                                                            asociacion__in=_asociaciones_visibles(request)).first()
+    if plan is None:
+        raise reglas.ReglaAsesoria('NO_ENCONTRADO', 'El plan no existe.', 404)
+    return plan
+
+
+@autenticado(INVERSIONISTA, metodos=('POST',))
+def aprobar(request, plan_id):
+    return JsonResponse(plan_json(reglas.aprobar(_plan_visible(request, plan_id), request.usuario)))
+
+
+@autenticado(INVERSIONISTA, metodos=('POST',))
+def rechazar(request, plan_id):
+    motivo = str(request.datos.get('motivo') or '').strip()
+    return JsonResponse(plan_json(reglas.rechazar(_plan_visible(request, plan_id), request.usuario, motivo)))
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def retirar(request, plan_id):
+    return JsonResponse(plan_json(reglas.retirar(_plan_visible(request, plan_id), request.usuario)))
+
+
+@autenticado(INVERSIONISTA, COMISIONISTA)
+def ordenes(request):
+    qs = OrdenFirmada.objects.filter(asociacion__in=_asociaciones_visibles(request)).select_related('asociacion') \
+        .order_by('-firmada_en')[:100]
+    lista = list(qs)
+    try:
+        estados = externos.estado_ordenes([o.orden_id for o in lista])
+    except externos.ServicioNoDisponible:
+        estados = {}
+    return JsonResponse({'ordenes': [orden_json(o, estados.get(str(o.orden_id))) for o in lista]})
+
+
+@autenticado(INVERSIONISTA, COMISIONISTA)
+def bitacora(request):
+    qs = Bitacora.objects.filter(asociacion__in=_asociaciones_visibles(request)).order_by('-id')[:200]
+    return JsonResponse({'bitacora': [{'id': b.id, 'asociacionId': str(b.asociacion_id), 'actorId': str(b.actor_id),
+                                       'accion': b.accion, 'detalle': b.detalle, 'ocurridoEn': iso(b.ocurrido_en)}
+                                      for b in qs]})
+
+
+# ---------------------------------------------------------------- chat
+
+def _chat(request, a: Asociacion, rol: str) -> JsonResponse:
+    if request.method == 'POST':
+        texto = str(request.datos.get('texto') or '').strip()
+        if not 1 <= len(texto) <= settings.MENSAJE_LARGO_MAXIMO:
+            return error(400, 'DATOS_INVALIDOS', 'Mensaje inválido',
+                         errores={'texto': f'de 1 a {settings.MENSAJE_LARGO_MAXIMO} caracteres'})
+        m = Mensaje.objects.create(asociacion=a, autor_id=request.usuario, autor_rol=rol, texto=texto)
+        return JsonResponse(mensaje_json(m), status=201)
+    desde = request.GET.get('desde')
+    qs = a.mensajes.order_by('-id')
+    if desde and desde.isdigit():
+        qs = qs.filter(id__gt=int(desde))
+    mensajes = list(qs[:LIMITE_MENSAJES])[::-1]
+    a.mensajes.filter(leido_en__isnull=True).exclude(autor_id=request.usuario).update(leido_en=timezone.now())
+    return JsonResponse({'asociacionId': str(a.id), 'mensajes': [mensaje_json(m) for m in mensajes]})
+
+
+@autenticado(INVERSIONISTA, metodos=('GET', 'POST'))
+def chat_inversionista(request):
+    a = reglas.vigente_de_inversionista(request.usuario)
+    if a is None:
+        return error(404, 'SIN_ASOCIACION', 'No tiene comisionista.')
+    return _chat(request, a, Mensaje.Rol.INVERSIONISTA)
+
+
+@autenticado(COMISIONISTA, metodos=('GET', 'POST'))
+def chat_comisionista(request, cliente_id):
+    return _chat(request, _cliente(request, cliente_id), Mensaje.Rol.COMISIONISTA)
+
+
+# ---------------------------------------------------------------- interno
+
+def asociacion_vigente_interna(request):
+    """``GET /interno/asociaciones/vigente?comisionistaId=&clienteId=`` (ms01, AUD-232)."""
+    comisionista = _uuid(request.GET.get('comisionistaId'))
+    cliente_id = _uuid(request.GET.get('clienteId'))
+    if comisionista is None or cliente_id is None:
+        return error(400, 'DATOS_INVALIDOS', 'comisionistaId y clienteId son UUID obligatorios')
+    return JsonResponse({'vigente': reglas.vigente_con_cliente(comisionista, cliente_id) is not None})

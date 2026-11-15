@@ -30,7 +30,8 @@ jobs:
         run: docker build -t "acciones-ud/$SERVICIO:latest" .
 
       - name: Levantar servicio
-        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO"
+        # Web (migra al arrancar) y publicador del outbox; inf04 define los dos (misma imagen).
+        run: docker compose -f "$COMPOSE" up -d --no-deps "$SERVICIO" "$SERVICIO-publicador"
 
       - name: Verificar salud
         run: |

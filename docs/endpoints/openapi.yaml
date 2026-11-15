@@ -1,715 +1,223 @@
 openapi: 3.0.3
-
 info:
-  title: ms12 - Asesoría (condicional)
-  description: |
-    Microservicio de **Asesoría** de la plataforma de day trading *Acciones UD*
-    (dominio **Cuenta**, catálogo de arquitectura ms12).
-
-    Gestiona la relación entre **inversionistas y comisionistas**: catálogo de
-    comisionistas certificados, asociación cliente–comisionista, propuestas de
-    estrategia (varias órdenes), aprobación con un clic del cliente, revisión y firma
-    de órdenes por el comisionista. Al firmar, ms12 publica `OrdenFirmada` y ms04
-    continúa el ciclo de vida de la orden; ms04 no conoce las reglas de asesoría.
-
-    **Servicio condicional:** su alcance depende de la negociación del escenario 6
-    (comisionistas). Si el escenario se recorta, el servicio se retira sin tocar el
-    núcleo de órdenes.
-
-    **Autorización por objeto:** cada comisionista ve únicamente a sus clientes
-    (base del mínimo privilegio). La separación de funciones sostiene el no repudio:
-    el comisionista propone y firma; el cliente aprueba.
-
-    **Convenciones de rutas**
-    - Las rutas públicas se exponen como `/api/<ruta>` a través de inf01 (Nginx) y
-      requieren el JWT emitido por ms01.
-    - En inf01, `/api/comisionistas` va a ms12, salvo `/comisionistas/me/liquidaciones`,
-      que pertenece a ms06.
-
-    > Estado: los contratos de ms12 están en borrador. Los esquemas de este documento
-    > son una especificación propuesta a partir de `contratos.md`, el README del servicio
-    > y el catálogo de arquitectura; se ajustarán durante el desarrollo.
-  version: 0.1.0-draft
-  contact:
-    name: Acciones UD - ms12 Asesoría
-  license:
-    name: Uso académico (Universidad Distrital)
-
+  title: ms12 · Asesoría (escenario 6)
+  version: v1
+  description: >-
+    El inversionista elige un comisionista certificado viendo su perfil y le autoriza un
+    monto de libre manejo. El comisionista opera solo para sus clientes: lo que cabe en el
+    monto se firma de una vez (OrdenFirmada → ms04, AUD-214); lo que lo excede se manda como
+    plan que el cliente aprueba o rechaza. Incluye el chat de la asociación y la bitácora.
+    inf01 valida el JWT y pasa X-Usuario-Id y X-Usuario-Roles. Errores
+    `{ error, mensaje, errores? }`.
 servers:
-  - url: https://accionesud.online/api
-    description: Pasarela pública (inf01 / Nginx). Prefijo /api, requiere JWT.
-  - url: http://localhost:8000
-    description: Entorno local (python manage.py runserver)
-
+  - url: /api
+    description: Público, a través de inf01
+  - url: /
+    description: Directo al servicio (red backend o local)
 tags:
   - name: Comisionistas
-    description: Catálogo de comisionistas certificados.
-  - name: Asociaciones
-    description: Relación entre un inversionista y un comisionista.
-  - name: Clientes
-    description: Cartera y perfil de inversión vistos por el comisionista.
-  - name: Propuestas
-    description: Propuestas de estrategia y su aprobación o rechazo.
-  - name: Órdenes
-    description: Revisión y firma de órdenes por el comisionista.
-
+  - name: Inversionista
+  - name: Comisionista
+  - name: Planes y órdenes
+  - name: Chat
+  - name: Interno · solo red backend
+components:
+  securitySchemes:
+    jwt: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    clienteId: {name: clienteId, in: path, required: true, schema: {type: string, format: uuid}}
+    planId: {name: planId, in: path, required: true, schema: {type: string, format: uuid}}
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: {type: string, example: FONDOS_INSUFICIENTES}
+        mensaje: {type: string}
+        errores: {type: object, additionalProperties: {type: string}}
+    Orden:
+      type: object
+      required: [ticker, lado, cantidad]
+      properties:
+        ticker: {type: string, example: AAPL}
+        lado: {type: string, enum: [COMPRA, VENTA]}
+        tipo: {type: string, enum: [MARKET, LIMIT, STOP_LOSS, TAKE_PROFIT], default: MARKET}
+        cantidad: {type: integer, minimum: 1, maximum: 100000, example: 50}
+        precioLimite: {type: string, example: '228.50'}
+        precioStop: {type: string}
+        justificacion: {type: string, description: Se guarda en el plan si la orden excede el monto}
+  responses:
+    Error: {description: Error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+security:
+  - jwt: []
 paths:
   /comisionistas:
     get:
       tags: [Comisionistas]
-      operationId: listarComisionistas
       summary: Catálogo de comisionistas certificados
-      description: Devuelve la lista de comisionistas certificados disponibles.
-      security:
-        - bearerAuth: []
+      description: Identidad y certificación de ms01, perfil público y estadísticas (clientes, órdenes y planes).
       responses:
-        "200":
-          description: Lista de comisionistas.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  comisionistas:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Comisionista"
-              examples:
-                default:
-                  value:
-                    comisionistas:
-                      - id: com_1
-                        nombre: Ana Pérez
-                        certificacion: CNMV-00123
-                        activo: true
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-
+        '200': {description: '{ comisionistas: [...] }'}
+        '401': {$ref: '#/components/responses/Error'}
+        '503': {$ref: '#/components/responses/Error'}
+  /comisionistas/{comisionistaId}:
+    get:
+      tags: [Comisionistas]
+      summary: Perfil completo de un comisionista
+      parameters: [{name: comisionistaId, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Comisionista}
+        '404': {$ref: '#/components/responses/Error'}
+  /comisionistas/me/perfil:
+    get:
+      tags: [Comisionista]
+      summary: Mi perfil público (COMISIONISTA)
+      responses: {'200': {description: Perfil}, '403': {$ref: '#/components/responses/Error'}}
+    put:
+      tags: [Comisionista]
+      summary: Edita mi perfil público
+      requestBody:
+        content:
+          application/json:
+            example: {titular: Tecnología en EE. UU., biografia: Analista CFA, experienciaAnios: 8,
+                      estilo: MODERADO, especialidades: [Tecnología], mercados: [NASDAQ], idiomas: [Español],
+                      aceptaClientes: true}
+      responses: {'200': {description: Perfil}, '400': {$ref: '#/components/responses/Error'}}
   /asesoria/asociaciones:
     post:
-      tags: [Asociaciones]
-      operationId: crearAsociacion
-      summary: Crea la asociación con un comisionista
-      description: >
-        Crea la asociación entre el inversionista autenticado y un comisionista.
-        El tipo de acuerdo (continuo o puntual) depende del escenario 6.
-        Publica `AsociacionCreada`.
-      security:
-        - bearerAuth: []
+      tags: [Inversionista]
+      summary: Elegir comisionista y autorizar el monto de libre manejo
       requestBody:
-        required: true
         content:
           application/json:
-            schema:
-              $ref: "#/components/schemas/AsociacionRequest"
-            examples:
-              default:
-                value:
-                  comisionista_id: com_1
-                  tipo_acuerdo: continuo
+            example: {comisionistaId: 33333333-3333-4333-8333-333333333333, montoAutorizado: '2000.00',
+                      aceptaTerminos: true}
       responses:
-        "201":
-          description: Asociación creada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Asociacion"
-        "400":
-          $ref: "#/components/responses/SolicitudInvalida"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "409":
-          description: Ya existe una asociación con ese comisionista.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+        '201': {description: Asociación vigente}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'YA_TIENE_COMISIONISTA o NO_ACEPTA_CLIENTES'}
+  /asesoria/asociacion:
+    get:
+      tags: [Inversionista]
+      summary: Mi asociación vigente con el perfil del comisionista, monto usado y disponible
+      responses: {'200': {description: Asociación}, '404': {$ref: '#/components/responses/Error'}}
+    patch:
+      tags: [Inversionista]
+      summary: Cambia el monto de libre manejo
+      requestBody: {content: {application/json: {example: {montoAutorizado: '3000.00'}}}}
+      responses: {'200': {description: Asociación}, '400': {$ref: '#/components/responses/Error'}}
     delete:
-      tags: [Asociaciones]
-      operationId: terminarAsociacion
-      summary: Termina la asociación con un comisionista
-      description: >
-        Termina la asociación entre el inversionista autenticado y un comisionista.
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: comisionista_id
-          in: query
-          required: true
-          description: Identificador del comisionista cuya asociación se termina.
-          schema:
-            type: string
-      responses:
-        "204":
-          description: Asociación terminada.
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "404":
-          description: No existe la asociación indicada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
+      tags: [Inversionista]
+      summary: Termina la asociación (cancela los planes pendientes)
+      requestBody: {content: {application/json: {example: {motivo: Cambio de estrategia}}}}
+      responses: {'200': {description: Asociación terminada}}
   /asesoria/clientes:
     get:
-      tags: [Clientes]
-      operationId: listarClientes
-      summary: Cartera del comisionista
-      description: >
-        Devuelve la cartera de clientes del comisionista autenticado.
-        Autorización por objeto: solo ve a sus propios clientes.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Cartera de clientes.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  clientes:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/ClienteResumen"
-              examples:
-                default:
-                  value:
-                    clientes:
-                      - id: usr_10
-                        nombre: Juan Gómez
-                        tipo_acuerdo: continuo
-                        asociado_desde: "2026-09-01T10:00:00Z"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-
-  /asesoria/clientes/{id}/perfil-inversion:
+      tags: [Comisionista]
+      summary: Mi cartera de clientes vigentes
+      responses: {'200': {description: '{ clientes: [...] }'}, '403': {$ref: '#/components/responses/Error'}}
+  /asesoria/clientes/{clienteId}:
     get:
-      tags: [Clientes]
-      operationId: obtenerPerfilInversion
-      summary: Perfil de riesgo y objetivos del cliente
-      description: >
-        Devuelve el perfil de inversión (riesgo y objetivos) del cliente indicado.
-        El comisionista solo puede consultar a sus propios clientes.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/ClienteId"
-      responses:
-        "200":
-          description: Perfil de inversión del cliente.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PerfilInversion"
-              examples:
-                default:
-                  value:
-                    cliente_id: usr_10
-                    nivel_riesgo: moderado
-                    objetivos:
-                      - crecimiento a largo plazo
-                      - diversificación
-                    horizonte: largo
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "404":
-          $ref: "#/components/responses/NoEncontrado"
-
-  /asesoria/propuestas:
-    get:
-      tags: [Propuestas]
-      operationId: listarPropuestas
-      summary: Lista propuestas de estrategia
-      description: >
-        Lista las propuestas visibles para el usuario autenticado
-        (las creadas por el comisionista o las dirigidas al inversionista).
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: estado
-          in: query
-          required: false
-          description: Filtra por estado de la propuesta.
-          schema:
-            $ref: "#/components/schemas/EstadoPropuesta"
-      responses:
-        "200":
-          description: Lista de propuestas.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  propuestas:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Propuesta"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
+      tags: [Comisionista]
+      summary: Un cliente (solo si es suyo; si no, 404)
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
+      responses: {'200': {description: Asociación}, '404': {$ref: '#/components/responses/Error'}}
+  /asesoria/clientes/{clienteId}/ordenes:
     post:
-      tags: [Propuestas]
-      operationId: crearPropuesta
-      summary: Crea una propuesta de estrategia
-      description: >
-        El comisionista crea una propuesta de estrategia compuesta por varias órdenes
-        para uno de sus clientes. Publica `PropuestaCreada`.
-      security:
-        - bearerAuth: []
+      tags: [Comisionista]
+      summary: Orden para un cliente
+      description: >-
+        ms04 previsualiza con el saldo del cliente. Una compra que cabe en el monto disponible o
+        cualquier venta se firma (resultado FIRMADA, publica OrdenFirmada); si excede el monto
+        queda un plan para el cliente (resultado PLAN).
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Orden'}}}}
+      responses:
+        '201': {description: '{ resultado: FIRMADA | PLAN, orden? , plan?, asociacion }'}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: FONDOS_INSUFICIENTES}
+        '422': {description: ORDEN_INVALIDA (ms04)}
+  /asesoria/clientes/{clienteId}/planes:
+    post:
+      tags: [Comisionista]
+      summary: Plan de compras con varias órdenes (siempre pide aprobación)
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
       requestBody:
-        required: true
         content:
           application/json:
-            schema:
-              $ref: "#/components/schemas/PropuestaRequest"
-            examples:
-              default:
-                value:
-                  cliente_id: usr_10
-                  descripcion: Rebalanceo trimestral
-                  ordenes:
-                    - ticker: AAPL
-                      tipo: market
-                      lado: compra
-                      cantidad: 10
-                    - ticker: MSFT
-                      tipo: limit
-                      lado: venta
-                      cantidad: 5
-                      precio_limite: 420.00
-      responses:
-        "201":
-          description: Propuesta creada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Propuesta"
-        "400":
-          $ref: "#/components/responses/SolicitudInvalida"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-
-  /asesoria/propuestas/{id}/aprobar:
-    post:
-      tags: [Propuestas]
-      operationId: aprobarPropuesta
-      summary: Aprobación con un clic (cliente)
-      description: >
-        El inversionista aprueba la propuesta con un clic. Publica `PropuestaAprobada`.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/PropuestaId"
-      responses:
-        "200":
-          description: Propuesta aprobada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Propuesta"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "404":
-          $ref: "#/components/responses/NoEncontrado"
-        "409":
-          description: La propuesta no está en un estado que permita aprobarla.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /asesoria/propuestas/{id}/rechazar:
-    post:
-      tags: [Propuestas]
-      operationId: rechazarPropuesta
-      summary: Rechazo de la propuesta (cliente)
-      description: El inversionista rechaza la propuesta.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/PropuestaId"
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                motivo:
-                  type: string
-                  description: Motivo opcional del rechazo.
-      responses:
-        "200":
-          description: Propuesta rechazada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Propuesta"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "404":
-          $ref: "#/components/responses/NoEncontrado"
-        "409":
-          description: La propuesta no está en un estado que permita rechazarla.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /asesoria/ordenes/por-revisar:
+            example: {titulo: Tecnología y energía, justificacion: Diversificar,
+                      items: [{ticker: AAPL, lado: COMPRA, cantidad: 50}, {ticker: XOM, lado: COMPRA, cantidad: 30}]}
+      responses: {'201': {description: Plan pendiente}, '400': {$ref: '#/components/responses/Error'}}
+  /asesoria/clientes/{clienteId}/chat:
     get:
-      tags: [Órdenes]
-      operationId: listarOrdenesPorRevisar
-      summary: Órdenes de clientes pendientes de revisión
-      description: >
-        Lista las órdenes que los clientes del comisionista enviaron y están pendientes
-        de revisión. La lista se alimenta del evento `OrdenCreada` publicado por ms04.
-      security:
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Órdenes por revisar.
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ordenes:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/OrdenPorRevisar"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-
-  /asesoria/ordenes/{id}/firmar:
-    post:
-      tags: [Órdenes]
-      operationId: firmarOrden
-      summary: Firma del comisionista
-      description: >
-        El comisionista firma la orden del cliente. Publica `OrdenFirmada`
-        (canal `/critico` → `/soporte`); ms04 continúa el ciclo de vida de la orden.
-      security:
-        - bearerAuth: []
+      tags: [Chat]
+      summary: Conversación con el cliente (marca como leídos sus mensajes)
       parameters:
-        - $ref: "#/components/parameters/OrdenId"
-      responses:
-        "200":
-          description: Orden firmada.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Firma"
-              examples:
-                default:
-                  value:
-                    orden_id: ord_555
-                    comisionista_id: com_1
-                    firmada_en: "2026-10-31T12:00:00Z"
-        "401":
-          $ref: "#/components/responses/NoAutorizado"
-        "403":
-          $ref: "#/components/responses/Prohibido"
-        "404":
-          $ref: "#/components/responses/NoEncontrado"
-        "409":
-          description: La orden no está en un estado que permita firmarla.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: JWT emitido por ms01 (Identidad y Perfil), validado por inf01.
-
-  parameters:
-    ClienteId:
-      name: id
-      in: path
-      required: true
-      description: Identificador del cliente (inversionista).
-      schema:
-        type: string
-    PropuestaId:
-      name: id
-      in: path
-      required: true
-      description: Identificador de la propuesta.
-      schema:
-        type: string
-    OrdenId:
-      name: id
-      in: path
-      required: true
-      description: Identificador de la orden.
-      schema:
-        type: string
-
-  responses:
-    NoAutorizado:
-      description: Falta el JWT o no es válido.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    Prohibido:
-      description: El usuario autenticado no tiene permiso sobre este recurso.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    NoEncontrado:
-      description: El recurso no existe.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-    SolicitudInvalida:
-      description: La solicitud es inválida.
-      content:
-        application/json:
-          schema:
-            $ref: "#/components/schemas/Error"
-
-  schemas:
-    Comisionista:
-      type: object
-      properties:
-        id:
-          type: string
-          example: com_1
-        nombre:
-          type: string
-          example: Ana Pérez
-        certificacion:
-          type: string
-          description: Identificador de la certificación del comisionista.
-          example: CNMV-00123
-        activo:
-          type: boolean
-          example: true
-      required: [id, nombre]
-
-    TipoAcuerdo:
-      type: string
-      enum: [continuo, puntual]
-      description: Tipo de acuerdo cliente–comisionista (depende del escenario 6).
-      example: continuo
-
-    AsociacionRequest:
-      type: object
-      properties:
-        comisionista_id:
-          type: string
-          example: com_1
-        tipo_acuerdo:
-          $ref: "#/components/schemas/TipoAcuerdo"
-      required: [comisionista_id]
-
-    Asociacion:
-      type: object
-      properties:
-        id:
-          type: string
-          example: aso_1
-        inversionista_id:
-          type: string
-          example: usr_10
-        comisionista_id:
-          type: string
-          example: com_1
-        tipo_acuerdo:
-          $ref: "#/components/schemas/TipoAcuerdo"
-        creada_en:
-          type: string
-          format: date-time
-          example: "2026-09-01T10:00:00Z"
-      required: [id, inversionista_id, comisionista_id]
-
-    ClienteResumen:
-      type: object
-      properties:
-        id:
-          type: string
-          example: usr_10
-        nombre:
-          type: string
-          example: Juan Gómez
-        tipo_acuerdo:
-          $ref: "#/components/schemas/TipoAcuerdo"
-        asociado_desde:
-          type: string
-          format: date-time
-          example: "2026-09-01T10:00:00Z"
-      required: [id, nombre]
-
-    PerfilInversion:
-      type: object
-      properties:
-        cliente_id:
-          type: string
-          example: usr_10
-        nivel_riesgo:
-          type: string
-          enum: [conservador, moderado, agresivo]
-          example: moderado
-        objetivos:
-          type: array
-          items:
-            type: string
-          example:
-            - crecimiento a largo plazo
-            - diversificación
-        horizonte:
-          type: string
-          enum: [corto, medio, largo]
-          example: largo
-      required: [cliente_id, nivel_riesgo]
-
-    OrdenPropuesta:
-      type: object
-      description: Orden incluida dentro de una propuesta de estrategia.
-      properties:
-        ticker:
-          type: string
-          example: AAPL
-        tipo:
-          type: string
-          enum: [market, limit, stop_loss, take_profit]
-          example: market
-        lado:
-          type: string
-          enum: [compra, venta]
-          example: compra
-        cantidad:
-          type: number
-          example: 10
-        precio_limite:
-          type: number
-          format: double
-          nullable: true
-          description: Requerido para órdenes limit / stop.
-          example: 420.00
-      required: [ticker, tipo, lado, cantidad]
-
-    PropuestaRequest:
-      type: object
-      properties:
-        cliente_id:
-          type: string
-          example: usr_10
-        descripcion:
-          type: string
-          example: Rebalanceo trimestral
-        ordenes:
-          type: array
-          items:
-            $ref: "#/components/schemas/OrdenPropuesta"
-      required: [cliente_id, ordenes]
-
-    EstadoPropuesta:
-      type: string
-      enum: [pendiente, aprobada, rechazada]
-      example: pendiente
-
-    Propuesta:
-      type: object
-      properties:
-        id:
-          type: string
-          example: prop_1
-        comisionista_id:
-          type: string
-          example: com_1
-        cliente_id:
-          type: string
-          example: usr_10
-        descripcion:
-          type: string
-          example: Rebalanceo trimestral
-        estado:
-          $ref: "#/components/schemas/EstadoPropuesta"
-        ordenes:
-          type: array
-          items:
-            $ref: "#/components/schemas/OrdenPropuesta"
-        creada_en:
-          type: string
-          format: date-time
-          example: "2026-10-30T09:00:00Z"
-      required: [id, comisionista_id, cliente_id, estado]
-
-    OrdenPorRevisar:
-      type: object
-      properties:
-        orden_id:
-          type: string
-          example: ord_555
-        cliente_id:
-          type: string
-          example: usr_10
-        ticker:
-          type: string
-          example: AAPL
-        lado:
-          type: string
-          enum: [compra, venta]
-          example: compra
-        cantidad:
-          type: number
-          example: 10
-        creada_en:
-          type: string
-          format: date-time
-          example: "2026-10-31T11:30:00Z"
-      required: [orden_id, cliente_id]
-
-    Firma:
-      type: object
-      properties:
-        orden_id:
-          type: string
-          example: ord_555
-        comisionista_id:
-          type: string
-          example: com_1
-        firmada_en:
-          type: string
-          format: date-time
-          example: "2026-10-31T12:00:00Z"
-      required: [orden_id, comisionista_id, firmada_en]
-
-    Error:
-      type: object
-      properties:
-        codigo:
-          type: string
-          description: Código de error legible por máquina.
-          example: prohibido
-        mensaje:
-          type: string
-          description: Descripción del error.
-          example: El comisionista no tiene acceso a este cliente.
-      required: [codigo, mensaje]
+        - {$ref: '#/components/parameters/clienteId'}
+        - {name: desde, in: query, schema: {type: integer}, description: Solo mensajes con id mayor}
+      responses: {'200': {description: '{ mensajes: [...] }'}}
+    post:
+      tags: [Chat]
+      summary: Envía un mensaje al cliente
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
+      requestBody: {content: {application/json: {example: {texto: Le propongo un plan}}}}
+      responses: {'201': {description: Mensaje}}
+  /asesoria/chat:
+    get:
+      tags: [Chat]
+      summary: Conversación del inversionista con su comisionista
+      parameters: [{name: desde, in: query, schema: {type: integer}}]
+      responses: {'200': {description: '{ mensajes: [...] }'}, '404': {$ref: '#/components/responses/Error'}}
+    post:
+      tags: [Chat]
+      summary: Envía un mensaje al comisionista
+      requestBody: {content: {application/json: {example: {texto: '¿Qué opina de NVDA?'}}}}
+      responses: {'201': {description: Mensaje}}
+  /asesoria/planes:
+    get:
+      tags: [Planes y órdenes]
+      summary: Planes del usuario (inversionista o comisionista)
+      parameters:
+        - {name: estado, in: query, schema: {type: string, enum: [PENDIENTE, APROBADO, RECHAZADO, EXPIRADO, CANCELADO]}}
+        - {name: cliente, in: query, schema: {type: string, format: uuid}, description: Solo comisionista}
+      responses: {'200': {description: '{ planes: [...] }'}}
+  /asesoria/planes/{planId}/aprobar:
+    post:
+      tags: [Planes y órdenes]
+      summary: El cliente aprueba con un clic (firma una orden por ítem)
+      parameters: [{$ref: '#/components/parameters/planId'}]
+      responses: {'200': {description: Plan aprobado}, '409': {description: PLAN_RESPONDIDO}}
+  /asesoria/planes/{planId}/rechazar:
+    post:
+      tags: [Planes y órdenes]
+      summary: El cliente rechaza el plan
+      parameters: [{$ref: '#/components/parameters/planId'}]
+      requestBody: {content: {application/json: {example: {motivo: Muy arriesgado}}}}
+      responses: {'200': {description: Plan rechazado}}
+  /asesoria/planes/{planId}/retirar:
+    post:
+      tags: [Planes y órdenes]
+      summary: El comisionista retira un plan pendiente
+      parameters: [{$ref: '#/components/parameters/planId'}]
+      responses: {'200': {description: Plan cancelado}}
+  /asesoria/ordenes:
+    get:
+      tags: [Planes y órdenes]
+      summary: Órdenes firmadas por el comisionista, con su estado en ms04
+      parameters: [{name: cliente, in: query, schema: {type: string, format: uuid}}]
+      responses: {'200': {description: '{ ordenes: [...] }'}}
+  /asesoria/bitacora:
+    get:
+      tags: [Planes y órdenes]
+      summary: Trazabilidad de la asociación (quién hizo qué y cuándo)
+      responses: {'200': {description: '{ bitacora: [...] }'}}
+  /interno/asociaciones/vigente:
+    get:
+      tags: [Interno · solo red backend]
+      summary: ¿El comisionista tiene al cliente? (ms01, AUD-232)
+      security: []
+      parameters:
+        - {name: comisionistaId, in: query, required: true, schema: {type: string, format: uuid}}
+        - {name: clienteId, in: query, required: true, schema: {type: string, format: uuid}}
+      responses: {'200': {description: '{ vigente: true | false }'}, '400': {$ref: '#/components/responses/Error'}}
