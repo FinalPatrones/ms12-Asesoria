@@ -53,3 +53,5 @@
 | `OrdenFirmada` | ms04 (AUD-214), ms09 | `ordenId` (id de la orden en ms04), `usuarioId` (cliente), `comisionistaId`, `ticker`, `mercadoCodigo`, `lado`, `tipoOrden`, `cantidad`, `precioLimite?`, `precioStop?`, `totalEstimado`, `origen` (`MANDATO` \| `PLAN`), `planId?`, `asociacionId`. |
 | `AsociacionCreada`, `MandatoActualizado`, `AsociacionTerminada` | ms09 (ms08 los ignora) | Asociación, inversionista, comisionista y montos. |
 | `PlanCreado`, `PlanAprobado`, `PlanRechazado` | ms09 | Plan, total estimado. |
+
+**15-nov · avatares (AUD-232):** cada comisionista del catálogo, del perfil y de la asociación del inversionista trae `avatar: { tipo, color, url }` (de ms01); los clientes del comisionista (`/asesoria/clientes`, `/asesoria/clientes/{id}`) traen `clienteAvatar`. `null` si ms01 no responde: el frontend pinta el ícono de color.

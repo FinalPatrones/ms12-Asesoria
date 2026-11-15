@@ -14,6 +14,8 @@ COMISIONISTA = {
     'id': '33333333-3333-4333-8333-333333333333', 'nombre': 'Carlos', 'apellido': 'Ruiz', 'estado': 'ACTIVO',
     'certificacion': {'numero': 'AMV-2026-0001', 'entidad': 'AMV', 'vigenteHasta': '2030-01-01'},
     'desde': '2026-10-01T00:00:00Z',
+    'avatar': {'tipo': 'PREDETERMINADO', 'color': '#1F6FEB',
+               'url': '/api/usuarios/33333333-3333-4333-8333-333333333333/avatar?v=p1'},
 }
 
 
@@ -35,6 +37,10 @@ class Manejador(BaseHTTPRequestHandler):
             return self._responder(200 if encontrado else 404, COMISIONISTA if encontrado else {})
         if url.path.endswith('/contacto'):
             return self._responder(200, {'usuarioId': url.path.split('/')[3], 'nombre': 'Ana Pérez'})
+        if url.path.startswith('/interno/usuarios/') and url.path.endswith('/avatar'):
+            uid = url.path.split('/')[3]
+            return self._responder(200, {'tipo': 'PREDETERMINADO', 'color': '#2DA44E',
+                                         'url': f'/api/usuarios/{uid}/avatar?v=p1'})
         if url.path == '/interno/ordenes':
             ids = parse_qs(url.query).get('ids', [''])[0].split(',')
             return self._responder(200, [{'usuarioId': None, 'comisionistaId': COMISIONISTA['id'],

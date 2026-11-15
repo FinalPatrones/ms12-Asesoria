@@ -32,6 +32,10 @@ class ExternosTests(TestCase):
                 return httpx.Response(404, json={})
             if ruta.endswith('/contacto'):
                 return httpx.Response(200, json={'nombre': 'Ana', 'correo': 'a@x.co'})
+            if ruta == f'/interno/usuarios/{cid}/avatar':
+                return httpx.Response(200, json={'tipo': 'FOTO', 'color': '#1F6FEB', 'url': '/api/x'})
+            if ruta.endswith('/avatar'):
+                return httpx.Response(404, json={})
             if ruta == '/interno/ordenes/previsualizar':
                 return httpx.Response(200, json={'suficiente': True})
             if ruta == '/interno/ordenes':
@@ -46,6 +50,8 @@ class ExternosTests(TestCase):
             self.assertEqual(externos.estado_ordenes([uuid.uuid4()])['o1']['estado'], 'ENVIADA')
             self.assertEqual(externos.estado_ordenes([]), {})
             self.assertEqual(externos.nombre_cliente(cid), 'Ana')
+            self.assertEqual(externos.avatar(cid)['tipo'], 'FOTO')
+            self.assertIsNone(externos.avatar(uuid.uuid4()))
 
     def test_errores(self):
         def responder(peticion: httpx.Request):
@@ -63,6 +69,7 @@ class ExternosTests(TestCase):
             with self.assertRaises(externos.ServicioNoDisponible):
                 externos.comisionistas()
             self.assertIsNone(externos.nombre_cliente(uuid.uuid4()))
+            self.assertIsNone(externos.avatar(uuid.uuid4()))
 
         def caido(_peticion):
             raise httpx.ConnectError('sin red')

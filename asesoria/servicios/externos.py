@@ -60,6 +60,20 @@ def nombre_cliente(usuario_id: uuid.UUID) -> str | None:
     return respuesta.json().get('nombre') if respuesta.status_code == 200 else None
 
 
+def avatar(usuario_id: uuid.UUID) -> dict | None:
+    """``{tipo, color, url}`` del usuario (AUD-232); None si ms01 no responde o no existe.
+
+    El frontend pide la imagen con el JWT de quien la ve; ms01 decide si puede verla.
+    """
+    try:
+        respuesta = _pedir(settings.MS01_URL, 'GET', f'/interno/usuarios/{usuario_id}/avatar')
+    except ServicioNoDisponible:
+        return None
+    if respuesta.status_code != 200:
+        return None
+    return _json(respuesta) or None
+
+
 def previsualizar(usuario_id: uuid.UUID, orden: dict) -> dict:
     """Previsualización de ms04 con el saldo y las acciones del cliente."""
     respuesta = _pedir(settings.MS04_URL, 'POST', '/interno/ordenes/previsualizar',
