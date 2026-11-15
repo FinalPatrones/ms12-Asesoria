@@ -105,7 +105,8 @@ def _estadisticas(ids: list[uuid.UUID]) -> dict[uuid.UUID, dict]:
 
 def comisionista_json(c: dict, perfil: PerfilComisionista | None, estadisticas: dict) -> dict:
     return {'id': c['id'], 'nombre': c['nombre'], 'apellido': c['apellido'], 'certificacion': c.get('certificacion'),
-            'desde': c.get('desde'), 'perfil': perfil_json(perfil), 'estadisticas': estadisticas}
+            'desde': c.get('desde'), 'avatar': c.get('avatar'), 'perfil': perfil_json(perfil),
+            'estadisticas': estadisticas}
 
 
 def asociacion_json(a: Asociacion, contraparte: dict | None = None) -> dict:
@@ -278,6 +279,7 @@ def clientes(request):
         .order_by('creada_en')
     return JsonResponse({'clientes': [asociacion_json(a, {
         'clienteNombre': externos.nombre_cliente(a.inversionista_id),
+        'clienteAvatar': externos.avatar(a.inversionista_id),
         'mensajesNoLeidos': _no_leidos(a, request.usuario),
         'planesPendientes': a.planes.filter(estado=Plan.Estado.PENDIENTE, vence_en__gt=timezone.now()).count(),
         'ordenesFirmadas': a.ordenes.count()}) for a in lista]})
@@ -288,6 +290,7 @@ def cliente(request, cliente_id):
     a = _cliente(request, cliente_id)
     reglas.vencer_planes(a.planes.all())
     return JsonResponse(asociacion_json(a, {'clienteNombre': externos.nombre_cliente(a.inversionista_id),
+                                            'clienteAvatar': externos.avatar(a.inversionista_id),
                                             'mensajesNoLeidos': _no_leidos(a, request.usuario),
                                             'planesPendientes': a.planes.filter(estado=Plan.Estado.PENDIENTE).count()}))
 

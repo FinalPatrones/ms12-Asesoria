@@ -19,7 +19,8 @@ OTRO_COM = uuid.UUID('44444444-4444-4444-8444-444444444444')
 def ficha(cid, nombre='Carlos'):
     return {'id': str(cid), 'nombre': nombre, 'apellido': 'Ruiz', 'estado': 'ACTIVO',
             'certificacion': {'numero': 'AMV-1', 'entidad': 'AMV', 'vigenteHasta': '2030-01-01'},
-            'desde': '2026-10-01T00:00:00Z'}
+            'desde': '2026-10-01T00:00:00Z',
+            'avatar': {'tipo': 'FOTO', 'color': '#1F6FEB', 'url': f'/api/usuarios/{cid}/avatar?v=f1'}}
 
 
 def vista(ticker='AAPL', total='1020.00', suficiente=True):
@@ -34,6 +35,8 @@ class Base(TestCase):
         self.ms04 = mock.patch.object(externos, 'previsualizar', return_value=vista()).start()
         self.estado = mock.patch.object(externos, 'estado_ordenes', return_value={}).start()
         mock.patch.object(externos, 'nombre_cliente', return_value='Ana Pérez').start()
+        mock.patch.object(externos, 'avatar', return_value={'tipo': 'PREDETERMINADO', 'color': '#2DA44E',
+                                                            'url': '/api/usuarios/x/avatar?v=p1'}).start()
         self.addCleanup(mock.patch.stopall)
 
     def pedir(self, metodo, ruta, usuario=None, roles='', cuerpo=None, **params):
@@ -88,6 +91,7 @@ class CatalogoTests(Base):
         self.assertEqual(carlos['estadisticas']['clientesVigentes'], 1)
         self.assertEqual(diana['perfil']['estilo'], 'MODERADO')
         self.assertEqual(self.inv('GET', f'/comisionistas/{COM}').json()['certificacion']['entidad'], 'AMV')
+        self.assertEqual(self.inv('GET', f'/comisionistas/{COM}').json()['avatar']['tipo'], 'FOTO')
         self.ms01.side_effect = lambda cid: None
         self.assertEqual(self.inv('GET', f'/comisionistas/{uuid.uuid4()}').status_code, 404)
 
@@ -208,6 +212,7 @@ class OperacionTests(Base):
         self.assertEqual(self.com('GET', '/asesoria/clientes', usuario=OTRO_COM).json()['clientes'], [])
         self.assertEqual(self.com('GET', f'/asesoria/clientes/{INV}').json()['montoAutorizado'], '2000.00')
         self.assertEqual(clientes[0]['clienteNombre'], 'Ana Pérez')
+        self.assertEqual(clientes[0]['clienteAvatar']['tipo'], 'PREDETERMINADO')
 
 
 class PlanTests(Base):
