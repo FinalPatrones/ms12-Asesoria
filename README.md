@@ -2,16 +2,16 @@
 
 Microservicio de **Acciones UD**, plataforma web de day trading del proyecto final de *Diseño Arquitectural de Software y Patrones* (Universidad Distrital).
 
-> ⚠️ **Servicio condicional.** Su alcance depende de la negociación del **escenario 6** (comisionistas) con el cliente: nivel de acceso del comisionista y si el acuerdo es continuo o puntual.
+Implementa el **escenario 6** (comisionistas): ver [contratos.md](contratos.md) y `docs/apuntes/2026-11-15-escenario-6.md`.
 
 | Campo | Valor |
 |---|---|
 | ID | ms12 |
 | Dominio | Cuenta |
-| Lenguaje / framework | Python · Django (Django REST Framework) |
+| Lenguaje / framework | Python · Django |
 | Almacenamiento | db01 PostgreSQL (`bd_asesoria`) |
-| Contratos | [contratos.md](contratos.md) (borrador) |
-| Estado | Esqueleto del framework inicializado; sin lógica de negocio |
+| Contratos | [contratos.md](contratos.md) |
+| Estado | Implementado (15-nov): catálogo, asociación con monto de libre manejo, planes, órdenes firmadas, chat y bitácora |
 
 ## Qué hace
 
@@ -87,3 +87,12 @@ Requiere Python 3.12 o superior. Por ahora usa SQLite; la conexión a db01 (Post
 
 - Catálogo de arquitectura, sección 2.3.
 - [contratos.md](contratos.md)
+
+## Calidad y pruebas
+
+```bash
+make calidad        # compileall + Ruff + Pylint + pruebas (cobertura >= 80 %)
+python postman/simulador.py 18199 &   # ms01 y ms04 simulados
+MS01_URL=http://127.0.0.1:18199 MS04_URL=http://127.0.0.1:18199 python manage.py runserver 8112
+make integracion MS12_URL=http://127.0.0.1:8112
+```

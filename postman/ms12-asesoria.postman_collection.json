@@ -1,0 +1,754 @@
+{
+  "info": {
+    "name": "ms12 · Asesoría (escenario 6)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Salud",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/salud"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "OpenAPI",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/docs/openapi.json"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('rutas de ms12', () => pm.expect(pm.response.json().paths).to.have.property('/asesoria/clientes/{clienteId}/ordenes'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catálogo sin sesión → 401",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/comisionistas"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El comisionista publica su perfil",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/comisionistas/me/perfil",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"titular\": \"Tecnología en EE. UU.\", \"biografia\": \"Analista con certificación AMV.\", \"experienciaAnios\": 8, \"estilo\": \"MODERADO\", \"especialidades\": [\"Tecnología\"], \"mercados\": [\"NASDAQ\"], \"idiomas\": [\"Español\"], \"aceptaClientes\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catálogo con perfil",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/comisionistas"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('el comisionista con su perfil', () => pm.expect(pm.response.json().comisionistas[0].perfil.titular).to.eql('Tecnología en EE. UU.'));"
+            ]
+          }
+        },
+        {
+          "listen": "prerequest",
+          "script": {
+            "exec": [
+              "pm.collectionVariables.set('inversionista', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Perfil completo",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/comisionistas/{{comisionista}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('certificación', () => pm.expect(pm.response.json().certificacion.entidad).to.eql('AMV'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Elegir sin aceptar → 400",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/asociaciones",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comisionistaId\": \"{{comisionista}}\", \"montoAutorizado\": \"1000\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.expect(pm.response.json().errores).to.have.property('aceptaTerminos'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Elegir comisionista con USD 1.000 de libre manejo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/asociaciones",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comisionistaId\": \"{{comisionista}}\", \"montoAutorizado\": \"1000\", \"aceptaTerminos\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201', () => pm.response.to.have.status(201));",
+              "pm.test('disponible', () => pm.expect(pm.response.json().montoDisponible).to.eql('1000.00'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "No elige un segundo comisionista",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/asociaciones",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"comisionistaId\": \"{{comisionista}}\", \"montoAutorizado\": \"5\", \"aceptaTerminos\": true}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cartera del comisionista",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('incluye al cliente', () => pm.expect(pm.response.json().clientes.map(c => c.inversionistaId)).to.include(pm.collectionVariables.get('inversionista')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Compra dentro del monto: firmada",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/ordenes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"AAPL\", \"lado\": \"COMPRA\", \"cantidad\": 5}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('FIRMADA', () => pm.expect(pm.response.json().resultado).to.eql('FIRMADA'));",
+              "pm.test('descuenta del monto', () => pm.expect(pm.response.json().asociacion.montoDisponible).to.eql('490.00'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Compra que excede el monto: plan",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/ordenes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"MSFT\", \"lado\": \"COMPRA\", \"cantidad\": 10, \"justificacion\": \"Buenos resultados\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('PLAN', () => pm.expect(pm.response.json().resultado).to.eql('PLAN'));",
+              "pm.collectionVariables.set('plan', pm.response.json().plan.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sin fondos del cliente → 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/ordenes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"POBRE\", \"lado\": \"COMPRA\", \"cantidad\": 1}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('FONDOS_INSUFICIENTES', () => pm.expect(pm.response.json().error).to.eql('FONDOS_INSUFICIENTES'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Otro comisionista no opera para el cliente → 404",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/ordenes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"AAPL\", \"lado\": \"COMPRA\", \"cantidad\": 1}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El cliente ve el plan pendiente",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/planes?estado=PENDIENTE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('un plan', () => pm.expect(pm.response.json().planes.length).to.eql(1));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Aprueba el plan con un clic",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/planes/{{plan}}/aprobar",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('APROBADO', () => pm.expect(pm.response.json().estado).to.eql('APROBADO'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Órdenes firmadas con su estado",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/ordenes"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('dos órdenes', () => pm.expect(pm.response.json().ordenes.length).to.eql(2));",
+              "pm.test('estado de ms04', () => pm.expect(pm.response.json().ordenes[0].estado).to.eql('ENVIADA'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mensaje del cliente",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/chat",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"texto\": \"Gracias, ¿y NVDA?\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201', () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Respuesta del comisionista",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/chat",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"texto\": \"Esperaría al reporte.\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201', () => pm.response.to.have.status(201));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conversación",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/chat"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('dos mensajes', () => pm.expect(pm.response.json().mensajes.length).to.eql(2));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bitácora de la relación",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/bitacora"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('trazabilidad', () => pm.expect(pm.response.json().bitacora.map(b => b.accion)).to.include.members(['ASOCIACION_CREADA','ORDEN_FIRMADA','PLAN_APROBADO']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Interno: asociación vigente",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/interno/asociaciones/vigente?comisionistaId={{comisionista}}&clienteId={{inversionista}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('vigente', () => pm.expect(pm.response.json().vigente).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El cliente cambia el monto",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/asociacion",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"montoAutorizado\": \"3000\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('3000', () => pm.expect(pm.response.json().montoAutorizado).to.eql('3000.00'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Termina la asociación",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/asociacion",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"motivo\": \"Prueba\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('TERMINADA', () => pm.expect(pm.response.json().estado).to.eql('TERMINADA'));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8112"
+    },
+    {
+      "key": "comisionista",
+      "value": "33333333-3333-4333-8333-333333333333"
+    },
+    {
+      "key": "inversionista",
+      "value": ""
+    },
+    {
+      "key": "plan",
+      "value": ""
+    }
+  ]
+}

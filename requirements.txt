@@ -1,2 +1,11 @@
 Django==6.1.2
 gunicorn>=23
+# db01 PostgreSQL (bd_asesoria). DATABASE_URL llega en ms12.datos.env (inf05, bases_datos).
+psycopg[binary]>=3.2
+dj-database-url>=2.3
+# inf02 RabbitMQ: publicador del outbox (OrdenFirmada y eventos de asesoría) en /critico.
+pika>=1.3
+# Llamadas a ms01 (catálogo de comisionistas) y ms04 (previsualizar y estado de órdenes).
+httpx>=0.28
+# La especificación OpenAPI escrita en docs/endpoints/openapi.yaml se sirve como JSON.
+PyYAML>=6.0

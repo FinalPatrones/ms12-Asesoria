@@ -1,41 +1,55 @@
-# Contratos — ms12 Asesoría (condicional)
+# Contratos — ms12 Asesoría (escenario 6)
 
-> **Estado: borrador.** Solo se enuncian los endpoints y eventos que debe tener el servicio. Los esquemas de petición y respuesta, los códigos de error y el versionado se definirán durante el desarrollo. El alcance depende del escenario 6.
+> **Estado (15-nov):** implementado. Especificación completa en `docs/endpoints/openapi.yaml`
+> (servida en `/docs/openapi.json`). Rutas públicas por inf01 como `/api/<ruta>` con el JWT de
+> ms01; inf01 pasa `X-Usuario-Id` y `X-Usuario-Roles`. Errores `{ error, mensaje, errores? }`.
 
-**Convenciones de rutas**
+## Reglas
 
-- Las rutas públicas se exponen como `/api/<ruta>` a través de inf01 (Nginx) y requieren el JWT emitido por ms01.
+- El inversionista elige un comisionista certificado (ms01) y le autoriza un **monto de libre
+  manejo** (USD). Tiene a lo sumo uno vigente; el comisionista, muchos clientes.
+- El comisionista solo opera para sus clientes vigentes (**autorización por objeto**: si no es
+  suyo, 404) y cada orden es de un cliente. ms04 previsualiza con el saldo del cliente:
+  - compra cuyo total estimado cabe en el disponible, o cualquier venta → se **firma** (publica
+    `OrdenFirmada`, origen `MANDATO`) y la compra descuenta del monto;
+  - compra que excede el disponible → **plan** que el cliente aprueba (se firma una orden por
+    ítem, origen `PLAN`) o rechaza. Sin respuesta en 48 h (`MS12_PLAN_VIGENCIA_HORAS`) vence.
+- Terminar la asociación cancela los planes pendientes. Todo queda en la bitácora.
 
 ## Endpoints REST
 
 | Método | Ruta | Acceso | Descripción |
 |---|---|---|---|
-| GET | `/comisionistas` | JWT | Catálogo de comisionistas certificados. |
-| POST, DELETE | `/asesoria/asociaciones` | JWT · inversionista | Crea o termina la asociación con un comisionista. |
-| GET | `/asesoria/clientes` | JWT · comisionista | Cartera del comisionista. |
-| GET | `/asesoria/clientes/{id}/perfil-inversion` | JWT · comisionista (solo sus clientes) | Perfil de riesgo y objetivos del cliente. |
-| GET, POST | `/asesoria/propuestas` | JWT | Lista o crea propuestas de estrategia. |
-| POST | `/asesoria/propuestas/{id}/aprobar` | JWT · inversionista | Aprobación con un clic. |
-| POST | `/asesoria/propuestas/{id}/rechazar` | JWT · inversionista | Rechazo de la propuesta. |
-| GET | `/asesoria/ordenes/por-revisar` | JWT · comisionista | Órdenes de clientes pendientes de revisión. |
-| POST | `/asesoria/ordenes/{id}/firmar` | JWT · comisionista | Firma del comisionista; publica `OrdenFirmada`. |
-| GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `200 { vigente: true \| false }`. ms01 lo usa para dejar que el comisionista vea la foto de perfil de sus clientes (AUD-232, 14-nov). Debe responder en < 500 ms. |
+| GET | `/comisionistas` | JWT | Catálogo: identidad y certificación (ms01), perfil público y estadísticas. |
+| GET | `/comisionistas/{id}` | JWT | Perfil completo. |
+| GET, PUT | `/comisionistas/me/perfil` | JWT · comisionista | Perfil público: titular, biografía, experiencia, estilo, especialidades, mercados, idiomas, acepta clientes. |
+| POST | `/asesoria/asociaciones` | JWT · inversionista | `{ comisionistaId, montoAutorizado, aceptaTerminos: true }` → 201; 409 `YA_TIENE_COMISIONISTA` o `NO_ACEPTA_CLIENTES`. |
+| GET, PATCH, DELETE | `/asesoria/asociacion` | JWT · inversionista | La vigente con el comisionista, monto usado y disponible, no leídos y planes pendientes; cambiar el monto; terminar (`{ motivo? }`). |
+| GET | `/asesoria/clientes` | JWT · comisionista | Cartera: nombre del cliente (ms01), monto, no leídos, planes pendientes, órdenes. |
+| GET | `/asesoria/clientes/{id}` | JWT · comisionista (solo sus clientes) | Un cliente. |
+| POST | `/asesoria/clientes/{id}/ordenes` | JWT · comisionista | `{ ticker, lado, tipo?, cantidad, precioLimite?, precioStop?, justificacion? }` → 201 `{ resultado: FIRMADA \| PLAN, orden? \| plan?, asociacion }`; 409 `FONDOS_INSUFICIENTES`; 422 `ORDEN_INVALIDA`. |
+| POST | `/asesoria/clientes/{id}/planes` | JWT · comisionista | Plan de 1 a 10 órdenes (siempre pide aprobación). |
+| GET, POST | `/asesoria/clientes/{id}/chat` | JWT · comisionista | Conversación con el cliente (`?desde=` para lo nuevo). |
+| GET, POST | `/asesoria/chat` | JWT · inversionista | Conversación con su comisionista. |
+| GET | `/asesoria/planes?estado=&cliente=` | JWT | Planes del usuario. |
+| POST | `/asesoria/planes/{id}/aprobar` · `/rechazar` | JWT · inversionista | Aprobación con un clic o rechazo (`{ motivo? }`). |
+| POST | `/asesoria/planes/{id}/retirar` | JWT · comisionista | Retira un plan pendiente. |
+| GET | `/asesoria/ordenes?cliente=` | JWT | Órdenes firmadas con su estado en ms04. |
+| GET | `/asesoria/bitacora?cliente=` | JWT | Trazabilidad de la relación. |
+| GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `{ vigente }` (AUD-232). |
 
-> **Avatar (AUD-232):** `/comisionistas` y `/asesoria/clientes` incluyen por persona `avatar: { color, url }` (`url` = `/api/usuarios/{id}/avatar`, servida por ms01). La foto del comisionista la ve cualquier usuario autenticado; la del cliente, solo su comisionista con asociación vigente.
+## Dependencias síncronas
 
-> `/comisionistas/me/liquidaciones` pertenece a ms06. En inf01, `/api/comisionistas` va a ms12 salvo esa subruta.
-
-## Eventos publicados (RabbitMQ, con outbox)
-
-| Evento | Canal | Consumidores |
+| Servicio | Endpoint | Para qué |
 |---|---|---|
-| `AsociacionCreada` | `/soporte` | ms08, ms09 |
-| `PropuestaCreada` | `/soporte` | ms08, ms09 |
-| `PropuestaAprobada` | `/soporte` | ms08, ms09 |
-| `OrdenFirmada` | `/critico` → `/soporte` | ms04, ms09 |
+| ms01 | `GET /interno/comisionistas[/{id}]` | Identidad y certificación vigente. |
+| ms04 | `POST /interno/ordenes/previsualizar` | Total estimado y saldo del cliente antes de firmar. |
+| ms04 | `GET /interno/ordenes?ids=` | Estado de las órdenes firmadas. |
 
-## Eventos consumidos
+## Eventos publicados (outbox → `/critico`; el Shovel los copia a `/soporte`)
 
-| Evento | Publicador | Efecto en ms12 |
+| Evento | Consumidores | Datos |
 |---|---|---|
-| `OrdenCreada` | ms04 | Agrega la orden a la lista por revisar del comisionista. |
+| `OrdenFirmada` | ms04 (AUD-214), ms09 | `ordenId` (id de la orden en ms04), `usuarioId` (cliente), `comisionistaId`, `ticker`, `mercadoCodigo`, `lado`, `tipoOrden`, `cantidad`, `precioLimite?`, `precioStop?`, `totalEstimado`, `origen` (`MANDATO` \| `PLAN`), `planId?`, `asociacionId`. |
+| `AsociacionCreada`, `MandatoActualizado`, `AsociacionTerminada` | ms09 (ms08 los ignora) | Asociación, inversionista, comisionista y montos. |
+| `PlanCreado`, `PlanAprobado`, `PlanRechazado` | ms09 | Plan, total estimado. |
