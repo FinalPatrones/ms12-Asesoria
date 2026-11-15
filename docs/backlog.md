@@ -10,3 +10,4 @@
 - [ ] Revisión de órdenes que crea el propio cliente (CU-19, RF-31): hoy el cliente con comisionista opera solo, sin pasar por revisión.
 - [ ] Reporte mensual al cliente con ganancias y comisiones (escenario 6) en ms10.
 - [ ] Avisos de plan nuevo y mensaje nuevo por ms08 (hoy ms08 ignora los eventos de ms12).
+- [ ] Chat por WebSocket: publicar cada mensaje nuevo en db04 (`usuario.{id}` del destinatario, `MensajeAsesoria`) para que ms13 lo entregue por `/ws`; hoy el frontend consulta cada 5 s. Ver `ProyectoFinal/backlog.md` (Eventos e interoperabilidad).
