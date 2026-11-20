@@ -34,7 +34,7 @@
 | GET | `/asesoria/planes?estado=&cliente=` | JWT | Planes del usuario. |
 | POST | `/asesoria/planes/{id}/aprobar` · `/rechazar` | JWT · inversionista | Aprobación con un clic o rechazo (`{ motivo? }`). |
 | POST | `/asesoria/planes/{id}/retirar` | JWT · comisionista | Retira un plan pendiente. |
-| GET | `/asesoria/ordenes?cliente=` | JWT | Órdenes firmadas con su estado en ms04. |
+| GET | `/asesoria/ordenes?cliente=` | JWT | Órdenes firmadas con su estado en ms04 y, desde el 19-nov, `comision { base, porcentaje, total, parteAccionesUd, parteComisionista }` cobrada por ms06 (`null` mientras no se liquide). |
 | GET | `/asesoria/bitacora?cliente=` | JWT | Trazabilidad de la relación. |
 | GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `{ vigente }` (AUD-232). |
 
@@ -45,6 +45,7 @@
 | ms01 | `GET /interno/comisionistas[/{id}]` | Identidad y certificación vigente. |
 | ms04 | `POST /interno/ordenes/previsualizar` | Total estimado y saldo del cliente antes de firmar. |
 | ms04 | `GET /interno/ordenes?ids=` | Estado de las órdenes firmadas. |
+| ms06 | `GET /interno/comisiones/ordenes?ids=` | Comisión real de las órdenes firmadas y su reparto (19-nov). Si ms06 no responde, `comision` va en `null`. |
 
 ## Eventos publicados (outbox → `/critico`; el Shovel los copia a `/soporte`)
 

@@ -34,6 +34,7 @@ class Base(TestCase):
         mock.patch.object(externos, 'comisionistas', return_value=[ficha(COM), ficha(OTRO_COM, 'Diana')]).start()
         self.ms04 = mock.patch.object(externos, 'previsualizar', return_value=vista()).start()
         self.estado = mock.patch.object(externos, 'estado_ordenes', return_value={}).start()
+        self.comisiones = mock.patch.object(externos, 'comisiones_ordenes', return_value={}).start()
         mock.patch.object(externos, 'nombre_cliente', return_value='Ana Pérez').start()
         mock.patch.object(externos, 'avatar', return_value={'tipo': 'PREDETERMINADO', 'color': '#2DA44E',
                                                             'url': '/api/usuarios/x/avatar?v=p1'}).start()
@@ -277,10 +278,18 @@ class OrdenesChatBitacoraTests(Base):
                                                                        'cantidad': 2}).json()['orden']
         self.estado.return_value = {orden['ordenId']: {'estado': 'EJECUTADA', 'motivo': None,
                                                        'cantidadEjecutada': 2, 'precioPromedio': 200}}
+        self.comisiones.return_value = {orden['ordenId']: {
+            'ordenId': orden['ordenId'], 'base': 400, 'porcentaje': 2, 'total': 8, 'parteAccionesUd': 4.8,
+            'parteComisionista': 3.2}}
         lista = self.inv('GET', '/asesoria/ordenes').json()['ordenes']
         self.assertEqual((lista[0]['estado'], lista[0]['origen']), ('EJECUTADA', 'MANDATO'))
+        self.assertEqual(lista[0]['comision'], {'base': '400.00', 'porcentaje': '2.00', 'total': '8.00',
+                                                'parteAccionesUd': '4.80', 'parteComisionista': '3.20'})
+        self.comisiones.return_value = {}
         self.estado.side_effect = externos.ServicioNoDisponible('ms04')
-        self.assertIsNone(self.com('GET', '/asesoria/ordenes').json()['ordenes'][0]['estado'])
+        sin_ms04 = self.com('GET', '/asesoria/ordenes').json()['ordenes'][0]
+        self.assertIsNone(sin_ms04['estado'])
+        self.assertIsNone(sin_ms04['comision'])
         bitacora = self.inv('GET', '/asesoria/bitacora').json()['bitacora']
         self.assertEqual(bitacora[0]['accion'], 'ORDEN_FIRMADA')
 

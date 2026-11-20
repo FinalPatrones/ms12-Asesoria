@@ -45,6 +45,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # Servicios internos (red backend).
 MS01_URL = os.environ.get('MS01_URL', 'http://localhost:8101').rstrip('/')
 MS04_URL = os.environ.get('MS04_URL', 'http://localhost:8104').rstrip('/')
+# Comisión real de las órdenes firmadas (reparto comisionista/cliente, 19-nov).
+MS06_URL = os.environ.get('MS06_URL', 'http://localhost:8106').rstrip('/')
 HTTP_TIMEOUT_SEGUNDOS = float(os.environ.get('MS12_HTTP_TIMEOUT', '5'))
 
 # Reglas del escenario 6.
