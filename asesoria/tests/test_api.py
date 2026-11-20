@@ -300,6 +300,15 @@ class OrdenesChatBitacoraTests(Base):
         self.assertEqual(self.inv('GET', '/asesoria/chat', usuario=OTRO_INV).status_code, 404)
 
 
+    def test_chat_se_entrega_en_vivo_despues_de_guardar(self):
+        with mock.patch('asesoria.servicios.tiempo_real.publicar_mensaje') as publicar:
+            with self.captureOnCommitCallbacks(execute=True):
+                r = self.inv('POST', '/asesoria/chat', {'texto': 'Hola'})
+        self.assertEqual(r.status_code, 201)
+        asociacion, cuerpo = publicar.call_args.args
+        self.assertEqual(asociacion.inversionista_id, INV)
+        self.assertEqual(cuerpo['id'], r.json()['id'])
+
 class InternoYDocsTests(Base):
     def test_asociacion_vigente_para_ms01(self):
         self.asociar()

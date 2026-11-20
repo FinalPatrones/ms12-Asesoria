@@ -38,6 +38,18 @@
 | GET | `/asesoria/bitacora?cliente=` | JWT | Trazabilidad de la relación. |
 | GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `{ vigente }` (AUD-232). |
 
+## Chat en vivo (db04 → ms13 → `/ws`)
+
+Al guardar un mensaje del chat (después del commit), ms12 lo publica en el canal Pub/Sub `usuario.{id}` de db04 (`REDIS_CACHE_URL`) del inversionista y del comisionista:
+
+```json
+{ "tipo": "chat.mensaje",
+  "datos": { "id": 41, "autorId": "…", "autorRol": "COMISIONISTA", "texto": "…", "creadoEn": "…", "leidoEn": null,
+             "asociacionId": "…", "inversionistaId": "…", "comisionistaId": "…" } }
+```
+
+ms13 lo reenvía tal cual a los sockets abiertos de cada uno. Es efímero (no va por RabbitMQ ni al outbox): el historial sigue en `GET …/chat`, que el frontend usa al abrir la conversación y como respaldo si el socket está caído. Sin `REDIS_CACHE_URL` o con db04 caída, el mensaje se guarda igual y solo se pierde la entrega en vivo.
+
 ## Dependencias síncronas
 
 | Servicio | Endpoint | Para qué |

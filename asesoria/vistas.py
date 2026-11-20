@@ -11,13 +11,14 @@ import uuid
 from functools import wraps
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from .models import Asociacion, Bitacora, Mensaje, OrdenFirmada, PerfilComisionista, Plan
-from .servicios import externos, reglas
+from .servicios import externos, reglas, tiempo_real
 from .servicios.sobre import iso
 
 INVERSIONISTA = 'INVERSIONISTA'
@@ -393,7 +394,10 @@ def _chat(request, a: Asociacion, rol: str) -> JsonResponse:
             return error(400, 'DATOS_INVALIDOS', 'Mensaje inválido',
                          errores={'texto': f'de 1 a {settings.MENSAJE_LARGO_MAXIMO} caracteres'})
         m = Mensaje.objects.create(asociacion=a, autor_id=request.usuario, autor_rol=rol, texto=texto)
-        return JsonResponse(mensaje_json(m), status=201)
+        cuerpo = mensaje_json(m)
+        # En vivo por db04 → ms13 una vez guardado (si la transacción se revierte, no sale).
+        transaction.on_commit(lambda: tiempo_real.publicar_mensaje(a, cuerpo))
+        return JsonResponse(cuerpo, status=201)
     desde = request.GET.get('desde')
     qs = a.mensajes.order_by('-id')
     if desde and desde.isdigit():

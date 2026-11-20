@@ -1,11 +1,13 @@
+import json
 import uuid
+from decimal import Decimal
 from unittest import mock
 
 import httpx
 from django.test import TestCase, override_settings
 
-from asesoria.models import EventoOutbox
-from asesoria.servicios import externos, publicador
+from asesoria.models import Asociacion, EventoOutbox
+from asesoria.servicios import externos, publicador, tiempo_real
 from asesoria.servicios.sobre import crear_sobre
 
 
@@ -92,3 +94,41 @@ class PublicadorTests(TestCase):
         self.assertEqual(publicador.publicar_pendientes(canal, 10), 1)
         primera = canal.basic_publish.call_args_list[0].kwargs
         self.assertEqual(primera['routing_key'], 'OrdenFirmada')
+
+
+class TiempoRealTests(TestCase):
+    """Chat en vivo por db04 (usuario.{id}) para ms13."""
+
+    def setUp(self):
+        self.asociacion = Asociacion(id=uuid.uuid4(), inversionista_id=uuid.uuid4(),
+                                     comisionista_id=uuid.uuid4(), monto_autorizado=Decimal('100'))
+        self.mensaje = {'id': 7, 'autorId': str(self.asociacion.inversionista_id), 'texto': 'Hola'}
+        tiempo_real._cliente_para.cache_clear()  # pylint: disable=protected-access
+        self.addCleanup(tiempo_real._cliente_para.cache_clear)  # pylint: disable=protected-access
+
+    def test_sin_redis_configurado_no_publica(self):
+        with self.settings(REDIS_CACHE_URL=''):
+            self.assertEqual(tiempo_real.publicar_mensaje(self.asociacion, self.mensaje), 0)
+
+    def test_publica_a_las_dos_partes(self):
+        cliente = mock.Mock()
+        with self.settings(REDIS_CACHE_URL='redis://db04:6379/0'), \
+                mock.patch('redis.Redis.from_url', return_value=cliente) as crear:
+            self.assertEqual(tiempo_real.publicar_mensaje(self.asociacion, self.mensaje), 2)
+            tiempo_real.publicar_mensaje(self.asociacion, self.mensaje)
+        crear.assert_called_once()
+        canales = [c.args[0] for c in cliente.publish.call_args_list[:2]]
+        self.assertEqual(canales, [f'usuario.{self.asociacion.inversionista_id}',
+                                   f'usuario.{self.asociacion.comisionista_id}'])
+        sobre = json.loads(cliente.publish.call_args_list[0].args[1])
+        self.assertEqual(sobre['tipo'], 'chat.mensaje')
+        self.assertEqual(sobre['datos']['texto'], 'Hola')
+        self.assertEqual(sobre['datos']['comisionistaId'], str(self.asociacion.comisionista_id))
+
+    def test_un_fallo_de_redis_no_rompe_el_envio(self):
+        cliente = mock.Mock()
+        cliente.publish.side_effect = [ConnectionError('db04 caída'), 1]
+        with self.settings(REDIS_CACHE_URL='redis://db04:6379/0'), \
+                mock.patch('redis.Redis.from_url', return_value=cliente), \
+                self.assertLogs('asesoria.servicios.tiempo_real', 'WARNING'):
+            self.assertEqual(tiempo_real.publicar_mensaje(self.asociacion, self.mensaje), 1)

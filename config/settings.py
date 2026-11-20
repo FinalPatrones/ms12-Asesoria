@@ -72,6 +72,10 @@ RABBITMQ_EXCHANGE = os.environ.get('RABBITMQ_EXCHANGE', 'acciones.eventos')
 OUTBOX_LOTE = int(os.environ.get('MS12_OUTBOX_LOTE', '100'))
 OUTBOX_INTERVALO_SEGUNDOS = float(os.environ.get('MS12_OUTBOX_INTERVALO', '1'))
 
+# db04 (redis-cache): Pub/Sub usuario.{id} para entregar el chat en vivo por ms13 (/ws).
+# Llega en ms12.datos.env (inf05, bases_datos). Vacía: el chat funciona sin entrega en vivo.
+REDIS_CACHE_URL = os.environ.get('REDIS_CACHE_URL', '')
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
