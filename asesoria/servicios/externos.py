@@ -1,7 +1,8 @@
-"""Llamadas síncronas a ms01 y ms04 por la red backend (``/interno/*``, sin JWT).
+"""Llamadas síncronas a ms01, ms04 y ms06 por la red backend (``/interno/*``, sin JWT).
 
 - ms01: comisionistas habilitados y con certificación vigente (identidad del catálogo).
 - ms04: previsualizar una orden a nombre del cliente y consultar el estado de las firmadas.
+- ms06: comisión cobrada por cada orden firmada y su reparto con el comisionista.
 """
 import logging
 import uuid
@@ -93,6 +94,23 @@ def estado_ordenes(ids: list[uuid.UUID]) -> dict[str, dict]:
     if respuesta.status_code != 200:
         return {}
     return {fila['orden']['id']: fila['orden'] for fila in respuesta.json()}
+
+
+def comisiones_ordenes(ids: list[uuid.UUID]) -> dict[str, dict]:
+    """``{ordenId: {base, porcentaje, total, parteAccionesUd, parteComisionista}}`` de ms06.
+
+    Solo aparecen las órdenes con alguna ejecución liquidada; si ms06 no responde, ``{}``.
+    """
+    if not ids:
+        return {}
+    try:
+        respuesta = _pedir(settings.MS06_URL, 'GET', '/interno/comisiones/ordenes',
+                           params={'ids': ','.join(map(str, ids))})
+    except ServicioNoDisponible:
+        return {}
+    if respuesta.status_code != 200:
+        return {}
+    return {str(fila['ordenId']): fila for fila in respuesta.json()}
 
 
 def decimal(valor) -> Decimal:

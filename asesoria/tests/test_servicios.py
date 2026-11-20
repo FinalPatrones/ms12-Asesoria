@@ -17,7 +17,7 @@ def transporte(manejador):
     return mock.patch.object(externos.httpx, 'Client', side_effect=cliente)
 
 
-@override_settings(MS01_URL='http://ms01', MS04_URL='http://ms04')
+@override_settings(MS01_URL='http://ms01', MS04_URL='http://ms04', MS06_URL='http://ms06')
 class ExternosTests(TestCase):
     def test_ms01_y_ms04(self):
         cid = uuid.uuid4()
@@ -40,6 +40,9 @@ class ExternosTests(TestCase):
                 return httpx.Response(200, json={'suficiente': True})
             if ruta == '/interno/ordenes':
                 return httpx.Response(200, json=[{'usuarioId': 'u', 'orden': {'id': 'o1', 'estado': 'ENVIADA'}}])
+            if ruta == '/interno/comisiones/ordenes':
+                return httpx.Response(200, json=[{'ordenId': 'o1', 'base': 1000, 'porcentaje': 2, 'total': 20,
+                                                  'parteAccionesUd': 12, 'parteComisionista': 8}])
             return httpx.Response(500)
 
         with transporte(responder):
@@ -49,6 +52,8 @@ class ExternosTests(TestCase):
             self.assertTrue(externos.previsualizar(cid, {'ticker': 'AAPL'})['suficiente'])
             self.assertEqual(externos.estado_ordenes([uuid.uuid4()])['o1']['estado'], 'ENVIADA')
             self.assertEqual(externos.estado_ordenes([]), {})
+            self.assertEqual(externos.comisiones_ordenes([uuid.uuid4()])['o1']['parteComisionista'], 8)
+            self.assertEqual(externos.comisiones_ordenes([]), {})
             self.assertEqual(externos.nombre_cliente(cid), 'Ana')
             self.assertEqual(externos.avatar(cid)['tipo'], 'FOTO')
             self.assertIsNone(externos.avatar(uuid.uuid4()))
@@ -66,6 +71,7 @@ class ExternosTests(TestCase):
                 externos.previsualizar(uuid.uuid4(), {})
             self.assertEqual(error.exception.campos, {'ticker': 'x'})
             self.assertEqual(externos.estado_ordenes([uuid.uuid4()]), {})
+            self.assertEqual(externos.comisiones_ordenes([uuid.uuid4()]), {})
             with self.assertRaises(externos.ServicioNoDisponible):
                 externos.comisionistas()
             self.assertIsNone(externos.nombre_cliente(uuid.uuid4()))
@@ -74,6 +80,8 @@ class ExternosTests(TestCase):
         def caido(_peticion):
             raise httpx.ConnectError('sin red')
 
+        with transporte(caido):
+            self.assertEqual(externos.comisiones_ordenes([uuid.uuid4()]), {})
         with transporte(caido), self.assertRaises(externos.ServicioNoDisponible):
             externos.comisionistas()
 

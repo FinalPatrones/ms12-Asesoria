@@ -134,7 +134,15 @@ def plan_json(p: Plan) -> dict:
                       for i in p.items.all()]}
 
 
-def orden_json(o: OrdenFirmada, ms04: dict | None) -> dict:
+def _comision_json(c: dict | None) -> dict | None:
+    """Comisión real de ms06 con dos decimales; null si la orden aún no se ha liquidado."""
+    if not c:
+        return None
+    return {clave: _dinero(externos.decimal(c.get(clave)))
+            for clave in ('base', 'porcentaje', 'total', 'parteAccionesUd', 'parteComisionista')}
+
+
+def orden_json(o: OrdenFirmada, ms04: dict | None, comision: dict | None = None) -> dict:
     return {'ordenId': str(o.orden_id), 'inversionistaId': str(o.asociacion.inversionista_id),
             'comisionistaId': str(o.asociacion.comisionista_id), 'origen': o.origen,
             'planId': str(o.plan_id) if o.plan_id else None, 'ticker': o.ticker, 'lado': o.lado, 'tipo': o.tipo_orden,
@@ -142,7 +150,9 @@ def orden_json(o: OrdenFirmada, ms04: dict | None) -> dict:
             # Estado en ms04 (null si ms04 aún no la registró o no respondió).
             'estado': ms04.get('estado') if ms04 else None, 'motivo': ms04.get('motivo') if ms04 else None,
             'cantidadEjecutada': ms04.get('cantidadEjecutada') if ms04 else None,
-            'precioPromedio': ms04.get('precioPromedio') if ms04 else None}
+            'precioPromedio': ms04.get('precioPromedio') if ms04 else None,
+            # Comisión cobrada por ms06 y su reparto (null mientras no se liquide).
+            'comision': _comision_json(comision)}
 
 
 def mensaje_json(m: Mensaje) -> dict:
@@ -373,7 +383,9 @@ def ordenes(request):
         estados = externos.estado_ordenes([o.orden_id for o in lista])
     except externos.ServicioNoDisponible:
         estados = {}
-    return JsonResponse({'ordenes': [orden_json(o, estados.get(str(o.orden_id))) for o in lista]})
+    comisiones = externos.comisiones_ordenes([o.orden_id for o in lista])
+    return JsonResponse({'ordenes': [orden_json(o, estados.get(str(o.orden_id)), comisiones.get(str(o.orden_id)))
+                                     for o in lista]})
 
 
 @autenticado(INVERSIONISTA, COMISIONISTA)
