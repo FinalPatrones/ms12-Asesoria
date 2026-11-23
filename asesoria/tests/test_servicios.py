@@ -6,7 +6,8 @@ from unittest import mock
 import httpx
 from django.test import TestCase, override_settings
 
-from asesoria.models import Asociacion, EventoOutbox
+from asesoria.estados import Aprobado, Cancelado, Expirado, Pendiente, Rechazado, TransicionInvalida, estado_de
+from asesoria.models import Asociacion, EventoOutbox, Plan
 from asesoria.servicios import externos, publicador, tiempo_real
 from asesoria.servicios.sobre import crear_sobre
 
@@ -140,3 +141,54 @@ class TiempoRealTests(TestCase):
                 mock.patch('redis.Redis.from_url', return_value=cliente), \
                 self.assertLogs('asesoria.servicios.tiempo_real', 'WARNING'):
             self.assertEqual(tiempo_real.publicar_mensaje(self.asociacion, self.mensaje), 1)
+
+
+class EstadoPlanTests(TestCase):
+    """Patrón State del ciclo de vida de la propuesta (``asesoria.estados``).
+
+    Prueba la máquina de estados aislada del ORM y de la mensajería: un ``Plan`` sin guardar
+    basta como Context, porque el estado solo lee/escribe el atributo ``estado``.
+    """
+
+    def plan(self, estado=Plan.Estado.PENDIENTE) -> Plan:
+        return Plan(id=uuid.uuid4(), estado=estado, total_estimado=Decimal('0'))
+
+    def test_estado_de_mapea_cada_valor_a_su_clase(self):
+        esperado = {Plan.Estado.PENDIENTE: Pendiente, Plan.Estado.APROBADO: Aprobado,
+                    Plan.Estado.RECHAZADO: Rechazado, Plan.Estado.EXPIRADO: Expirado,
+                    Plan.Estado.CANCELADO: Cancelado}
+        for valor, clase in esperado.items():
+            self.assertIsInstance(estado_de(valor), clase)
+            self.assertEqual(estado_de(valor).codigo, valor)
+
+    def test_pendiente_admite_todas_las_transiciones(self):
+        casos = {'aprobar': Plan.Estado.APROBADO, 'rechazar': Plan.Estado.RECHAZADO,
+                 'retirar': Plan.Estado.CANCELADO, 'cancelar': Plan.Estado.CANCELADO,
+                 'vencer': Plan.Estado.EXPIRADO}
+        for metodo, destino in casos.items():
+            p = self.plan()
+            getattr(p, metodo)()
+            self.assertEqual(p.estado, destino)
+            self.assertTrue(p.estado_patron.es_final())
+
+    def test_la_accion_corre_con_el_estado_ya_cambiado(self):
+        visto = {}
+        p = self.plan()
+        p.aprobar(lambda plan: visto.setdefault('estado', plan.estado))
+        # El efecto ve el estado destino, para que un save() con update_fields lo persista.
+        self.assertEqual(visto['estado'], Plan.Estado.APROBADO)
+
+    def test_los_estados_finales_rechazan_toda_transicion(self):
+        for estado in (Plan.Estado.APROBADO, Plan.Estado.RECHAZADO, Plan.Estado.EXPIRADO,
+                       Plan.Estado.CANCELADO):
+            for metodo in ('aprobar', 'rechazar', 'retirar', 'cancelar'):
+                p = self.plan(estado)
+                with self.assertRaises(TransicionInvalida) as error:
+                    getattr(p, metodo)()
+                self.assertEqual(error.exception.codigo, 'PLAN_RESPONDIDO')
+                self.assertEqual(p.estado, estado)  # un intento inválido no cambia el estado
+
+    def test_vencer_un_plan_ya_resuelto_no_hace_nada(self):
+        p = self.plan(Plan.Estado.APROBADO)
+        p.vencer()  # no lanza ni cambia el estado (barrido en lote tolerante)
+        self.assertEqual(p.estado, Plan.Estado.APROBADO)

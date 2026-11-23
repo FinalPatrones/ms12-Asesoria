@@ -18,6 +18,8 @@ from decimal import Decimal
 from django.db import models
 from django.db.models import Q
 
+from . import estados
+
 
 class PerfilComisionista(models.Model):
     class Estilo(models.TextChoices):
@@ -94,6 +96,32 @@ class Plan(models.Model):
     class Meta:
         db_table = 'plan'
         indexes = [models.Index(fields=['asociacion', 'estado'], name='plan_asociacion_idx')]
+
+    # --- patrón State: el Plan es el Context -------------------------------------------
+    # El ciclo de vida (PENDIENTE → APROBADO/RECHAZADO/EXPIRADO/CANCELADO) y sus transiciones
+    # válidas viven en ``asesoria.estados``. El Plan delega en el objeto de estado para que
+    # nunca quede en un estado imposible (ver patrones-diseno-propuestas.md, ms12 · State).
+
+    @property
+    def estado_patron(self) -> 'estados.EstadoPlan':
+        """El objeto State que corresponde al valor guardado en ``estado``."""
+        return estados.estado_de(self.estado)
+
+    def aprobar(self, accion: 'estados.Accion | None' = None) -> None:
+        """El cliente aprueba: cada ítem se firma como orden (efecto en ``accion``)."""
+        self.estado_patron.aprobar(self, accion)
+
+    def rechazar(self, accion: 'estados.Accion | None' = None) -> None:
+        self.estado_patron.rechazar(self, accion)
+
+    def retirar(self, accion: 'estados.Accion | None' = None) -> None:
+        self.estado_patron.retirar(self, accion)
+
+    def cancelar(self, accion: 'estados.Accion | None' = None) -> None:
+        self.estado_patron.cancelar(self, accion)
+
+    def vencer(self, accion: 'estados.Accion | None' = None) -> None:
+        self.estado_patron.vencer(self, accion)
 
 
 class ItemPlan(models.Model):

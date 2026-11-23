@@ -20,6 +20,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from ..estados import TransicionInvalida
 from ..models import Asociacion, Bitacora, EventoOutbox, ItemPlan, OrdenFirmada, PerfilComisionista, Plan
 from . import externos
 from .sobre import crear_sobre
@@ -255,18 +256,39 @@ def crear_plan(asociacion: Asociacion, comisionista: uuid.UUID, datos: dict) -> 
 
 
 def vencer_planes(planes) -> int:
-    """Pasa a EXPIRADO los pendientes cuyo plazo pasó (se llama al leerlos)."""
+    """Pasa a EXPIRADO los pendientes cuyo plazo pasó (se llama al leerlos).
+
+    Barrido en lote: la transición ``vencer`` del patrón State lleva PENDIENTE → EXPIRADO,
+    y este ``update`` la aplica de una vez a todos los vencidos sin recorrerlos uno por uno.
+    """
     return planes.filter(estado=Plan.Estado.PENDIENTE, vence_en__lte=timezone.now()).update(
         estado=Plan.Estado.EXPIRADO, respondido_en=timezone.now())
 
 
-def aprobar(plan: Plan, inversionista: uuid.UUID) -> Plan:
-    """El cliente aprueba con un clic: cada ítem sale como orden firmada por su comisionista."""
-    # Un plan vencido se marca antes (fuera de la transacción que va a fallar).
+def _transicionar(plan: Plan, metodo: str, efecto, exigir_vigente: bool = True) -> Plan:
+    """Aplica una transición del patrón State sobre el plan dentro de su transacción.
+
+    - Vence primero el plan si se le pasó el plazo (fuera de la transacción que fallaría).
+    - Exige la asociación vigente (regla de la relación, no del estado del plan).
+    - Delega en ``Plan.<metodo>`` (aprobar/rechazar/retirar/cancelar), que valida la
+      transición con el objeto de estado y aplica ``efecto`` si es válida.
+    - Traduce ``TransicionInvalida`` al ``ReglaAsesoria`` de siempre para la vista.
+    """
     vencer_planes(Plan.objects.filter(pk=plan.pk))
     with transaction.atomic():
         p = Plan.objects.select_for_update().select_related('asociacion').get(pk=plan.pk)
-        _exigir_pendiente(p)
+        if exigir_vigente and p.asociacion.estado != Asociacion.Estado.VIGENTE:
+            raise ReglaAsesoria('SIN_ASOCIACION', 'La asociación terminó')
+        try:
+            getattr(p, metodo)(efecto)
+        except TransicionInvalida as exc:
+            raise ReglaAsesoria(exc.codigo, str(exc)) from exc
+    return p
+
+
+def aprobar(plan: Plan, inversionista: uuid.UUID) -> Plan:
+    """El cliente aprueba con un clic: cada ítem sale como orden firmada por su comisionista."""
+    def firmar_items(p: Plan) -> None:
         a = p.asociacion
         for item in p.items.all():
             orden = {'ticker': item.ticker, 'lado': item.lado, 'tipo': item.tipo_orden, 'cantidad': int(item.cantidad),
@@ -276,46 +298,31 @@ def aprobar(plan: Plan, inversionista: uuid.UUID) -> Plan:
             item.orden_id = uuid.uuid4()
             item.save(update_fields=['orden_id'])
             _firmar(a, a.comisionista_id, orden, vista, OrdenFirmada.Origen.PLAN, plan=p, orden_id=item.orden_id)
-        p.estado = Plan.Estado.APROBADO
         p.respondido_en = timezone.now()
         p.save(update_fields=['estado', 'respondido_en'])
         _bitacora(a, inversionista, 'PLAN_APROBADO', planId=str(p.id))
         _evento('PlanAprobado', {**_datos_asociacion(a), 'planId': str(p.id), 'totalEstimado': str(p.total_estimado)})
-    return p
+
+    return _transicionar(plan, 'aprobar', firmar_items)
 
 
 def rechazar(plan: Plan, inversionista: uuid.UUID, motivo: str) -> Plan:
-    # Un plan vencido se marca antes (fuera de la transacción que va a fallar).
-    vencer_planes(Plan.objects.filter(pk=plan.pk))
-    with transaction.atomic():
-        p = Plan.objects.select_for_update().select_related('asociacion').get(pk=plan.pk)
-        _exigir_pendiente(p)
-        p.estado = Plan.Estado.RECHAZADO
+    def marcar_rechazo(p: Plan) -> None:
         p.respondido_en = timezone.now()
         p.motivo_rechazo = motivo[:300]
         p.save(update_fields=['estado', 'respondido_en', 'motivo_rechazo'])
         _bitacora(p.asociacion, inversionista, 'PLAN_RECHAZADO', planId=str(p.id), motivo=motivo or None)
         _evento('PlanRechazado', {**_datos_asociacion(p.asociacion), 'planId': str(p.id), 'motivo': motivo or None})
-    return p
+
+    return _transicionar(plan, 'rechazar', marcar_rechazo)
 
 
 def retirar(plan: Plan, comisionista: uuid.UUID) -> Plan:
     """El comisionista retira un plan que el cliente aún no responde."""
-    # Un plan vencido se marca antes (fuera de la transacción que va a fallar).
-    vencer_planes(Plan.objects.filter(pk=plan.pk))
-    with transaction.atomic():
-        p = Plan.objects.select_for_update().select_related('asociacion').get(pk=plan.pk)
-        _exigir_pendiente(p)
-        p.estado = Plan.Estado.CANCELADO
+    def marcar_retiro(p: Plan) -> None:
         p.respondido_en = timezone.now()
         p.motivo_rechazo = 'Retirado por el comisionista'
         p.save(update_fields=['estado', 'respondido_en', 'motivo_rechazo'])
         _bitacora(p.asociacion, comisionista, 'PLAN_RETIRADO', planId=str(p.id))
-    return p
 
-
-def _exigir_pendiente(p: Plan) -> None:
-    if p.asociacion.estado != Asociacion.Estado.VIGENTE:
-        raise ReglaAsesoria('SIN_ASOCIACION', 'La asociación terminó')
-    if p.estado != Plan.Estado.PENDIENTE:
-        raise ReglaAsesoria('PLAN_RESPONDIDO', f'El plan ya está {p.get_estado_display().lower()}')
+    return _transicionar(plan, 'retirar', marcar_retiro)
