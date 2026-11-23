@@ -2,6 +2,8 @@
 
 ## Hecho
 
+- [x] 22-nov · **Patrón State del ciclo de vida de la propuesta (`Plan`).** La lógica de transiciones (PENDIENTE → APROBADO/RECHAZADO/EXPIRADO/CANCELADO) pasa de `if estado != PENDIENTE` dispersos a `asesoria/estados.py`: una clase por estado con sus transiciones válidas (`aprobar`, `rechazar`, `retirar`, `cancelar`, `vencer`) y el `Plan` como *Context* que delega. El efecto de cada transición (firmar órdenes, bitácora, eventos) se inyecta como callback, así que endpoints, eventos y respuestas no cambian. Sin migración (el modelo es el mismo). `estados.py` y `models.py` al 100 % de cobertura; 31 pruebas, Ruff y Pylint 10/10, cobertura 94 %. Verificación funcional de solo lectura contra la VPS (`/salud` 200, rutas de planes activas). Rama `feat/ms12/asesoria/patron-state`. (patrones-diseno-propuestas.md, ms12 · State.)
+
 - [x] 19-nov · `GET /asesoria/ordenes` con la comisión real de ms06 (`comision`). Rama `feat/ms12/asesoria/reparto-real-comision`.
 
 - [x] 15-nov · `avatar` del comisionista y `clienteAvatar` del cliente en las respuestas (de ms01): el catálogo, la cartera, la ficha y el chat muestran la foto subida.

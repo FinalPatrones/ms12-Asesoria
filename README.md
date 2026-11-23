@@ -64,6 +64,9 @@ Algunos inversionistas operan con el acompañamiento de un comisionista, que pro
 | Separación de funciones | El comisionista propone y firma; el cliente aprueba. |
 | Desacoplamiento del núcleo | ms04 no conoce las reglas de asesoría. |
 | Aislamiento del alcance | Si el escenario 6 se recorta, el servicio se retira sin tocar ms04. |
+| Patrón State (ciclo de la propuesta) | El ciclo de vida del plan y sus transiciones válidas viven en `asesoria/estados.py`; un plan nunca queda en un estado imposible. |
+
+**Patrón State (ciclo de vida de la propuesta).** El plan recorre `PENDIENTE → APROBADO / RECHAZADO / EXPIRADO / CANCELADO`, con transiciones que dependen del actor (el comisionista propone y retira; el cliente aprueba o rechaza; el sistema la hace vencer; terminar la asociación la cancela). Cada estado es una clase en `asesoria/estados.py` que sabe qué transiciones admite, y el modelo `Plan` es el *Context* que delega en el estado actual. El efecto de cada transición (firmar las órdenes, sellar fechas, escribir la bitácora, emitir los eventos) se inyecta como callback desde `servicios/reglas.py`, de modo que la máquina de estados no se acopla a la persistencia ni a la mensajería y los contratos (endpoints, eventos, respuestas) no cambian. Un intento de transición inválida sigue respondiendo `409 PLAN_RESPONDIDO`. Es el criterio común de "máquina de estados donde hay varios estados" del catálogo de patrones (ms04 orden, ms12 propuesta).
 
 ## Pendientes
 
@@ -96,3 +99,5 @@ python postman/simulador.py 18199 &   # ms01 y ms04 simulados
 MS01_URL=http://127.0.0.1:18199 MS04_URL=http://127.0.0.1:18199 python manage.py runserver 8112
 make integracion MS12_URL=http://127.0.0.1:8112
 ```
+
+**Última verificación (22-nov, patrón State).** `make calidad` local: compileall, Ruff (sin hallazgos), Pylint 10.00/10, 31 pruebas (incluye `EstadoPlanTests` para las transiciones del patrón State), cobertura 94 % (`estados.py` y `models.py` al 100 %). Verificación funcional **de solo lectura** contra la VPS (`ubuntu@172.195.105.49`), sin cambios ni despliegues en el servidor: `acciones-ud-ms12` y su publicador en ejecución; `GET /salud` → `200 {"servicio": "ms12", "estado": "ok"}`; las rutas `/asesoria/planes`, `/asesoria/planes/{planId}/aprobar|rechazar|retirar` siguen publicadas en `/docs/openapi.json`; migraciones al día (`No migrations to apply`).
