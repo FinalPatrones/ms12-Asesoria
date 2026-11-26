@@ -663,6 +663,512 @@
       ]
     },
     {
+      "name": "Cliente envía una orden a revisión",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"AAPL\", \"lado\": \"COMPRA\", \"tipo\": \"LIMIT\", \"cantidad\": 2, \"precioLimite\": \"101.00\", \"nota\": \"Antes de resultados\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201 PENDIENTE', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().estado).to.eql('PENDIENTE'); });",
+              "pm.collectionVariables.set('solicitud', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cola del comisionista",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes?estado=PENDIENTE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('la ve con el nombre del cliente', () => { const s = pm.response.json().solicitudes.find((x) => x.id === pm.collectionVariables.get('solicitud')); pm.expect(s.clienteNombre).to.eql('Ana Pérez'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Otro comisionista no la firma → 404",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes/{{solicitud}}/firmar",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rechazo sin justificación → 400",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes/{{solicitud}}/rechazar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"motivo\": \"\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El comisionista firma la orden del cliente",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes/{{solicitud}}/firmar",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('FIRMADA con ordenId', () => { const s = pm.response.json(); pm.expect(s.estado).to.eql('FIRMADA'); pm.expect(s.ordenId).to.be.a('string'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Firmar otra vez → 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes/{{solicitud}}/firmar",
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('REVISION_RESPONDIDA', () => { pm.response.to.have.status(409); pm.expect(pm.response.json().error).to.eql('REVISION_RESPONDIDA'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Origen REVISION en las órdenes firmadas",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/ordenes"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('REVISION', () => pm.expect(pm.response.json().ordenes.some((o) => o.origen === 'REVISION')).to.be.true);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Segunda orden a revisión",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"ticker\": \"AAPL\", \"lado\": \"VENTA\", \"cantidad\": 1}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('201', () => pm.response.to.have.status(201));",
+              "pm.collectionVariables.set('solicitud2', pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El comisionista la rechaza con justificación",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/solicitudes/{{solicitud2}}/rechazar",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"motivo\": \"Esperemos el cierre del trimestre\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('RECHAZADA', () => pm.expect(pm.response.json().estado).to.eql('RECHAZADA'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Perfil de inversión vacío",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/perfil-inversion"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Perfil de inversión inválido → 400",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/perfil-inversion",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"nivelRiesgo\": \"X\", \"horizonte\": \"MEDIANO\", \"objetivos\": [], \"toleranciaPerdida\": 150}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400 con campos', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().errores).to.have.keys('nivelRiesgo', 'objetivos', 'toleranciaPerdida'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Guardar perfil de inversión",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{inversionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "INVERSIONISTA"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/perfil-inversion",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"nivelRiesgo\": \"MODERADO\", \"horizonte\": \"MEDIANO\", \"objetivos\": [\"Jubilación\", \"Comprar vivienda\"], \"toleranciaPerdida\": 15, \"notas\": \"Prefiero tecnología\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('versión nueva', () => { const r = pm.response.json(); pm.expect(r.actual.nivelRiesgo).to.eql('MODERADO'); pm.expect(r.historial[0].version).to.eql(r.actual.version); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "El comisionista ve el perfil del cliente",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/perfil-inversion"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('MODERADO', () => pm.expect(pm.response.json().actual.nivelRiesgo).to.eql('MODERADO'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Otro comisionista no ve el perfil → 404",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "44444444-4444-4444-8444-444444444444"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/clientes/{{inversionista}}/perfil-inversion"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Comisiones del comisionista",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/comisiones"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('resumen', () => { const r = pm.response.json(); pm.expect(r.total.ordenes).to.be.above(0); pm.expect(r.porCliente).to.be.an('array'); pm.expect(r.ordenes[0]).to.have.property('liquidacion'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Comisiones con fecha inválida → 400",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-Usuario-Id",
+            "value": "{{comisionista}}"
+          },
+          {
+            "key": "X-Usuario-Roles",
+            "value": "COMISIONISTA"
+          }
+        ],
+        "url": "{{baseUrl}}/asesoria/comisiones?desde=ayer"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "El cliente cambia el monto",
       "request": {
         "method": "PATCH",
@@ -748,6 +1254,14 @@
     },
     {
       "key": "plan",
+      "value": ""
+    },
+    {
+      "key": "solicitud",
+      "value": ""
+    },
+    {
+      "key": "solicitud2",
       "value": ""
     }
   ]

@@ -8,6 +8,9 @@ revelar si existe).
 """
 import json
 import uuid
+from collections import defaultdict
+from datetime import date, datetime, time
+from decimal import Decimal
 from functools import wraps
 
 from django.conf import settings
@@ -17,7 +20,16 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from .models import Asociacion, Bitacora, Mensaje, OrdenFirmada, PerfilComisionista, Plan
+from .models import (
+    Asociacion,
+    Bitacora,
+    Mensaje,
+    OrdenFirmada,
+    PerfilComisionista,
+    PerfilInversion,
+    Plan,
+    SolicitudRevision,
+)
 from .servicios import externos, reglas, tiempo_real
 from .servicios.sobre import iso
 
@@ -395,6 +407,186 @@ def bitacora(request):
     return JsonResponse({'bitacora': [{'id': b.id, 'asociacionId': str(b.asociacion_id), 'actorId': str(b.actor_id),
                                        'accion': b.accion, 'detalle': b.detalle, 'ocurridoEn': iso(b.ocurrido_en)}
                                       for b in qs]})
+
+
+# ---------------------------------------------------------------- revisión de órdenes (HU-62)
+
+def solicitud_json(s: SolicitudRevision, cliente_nombre: str | None = None) -> dict:
+    datos = {'id': str(s.id), 'asociacionId': str(s.asociacion_id),
+             'inversionistaId': str(s.asociacion.inversionista_id),
+             'comisionistaId': str(s.asociacion.comisionista_id), 'ticker': s.ticker,
+             'mercadoCodigo': s.mercado_codigo, 'lado': s.lado, 'tipo': s.tipo_orden, 'cantidad': int(s.cantidad),
+             'precioLimite': _dinero(s.precio_limite) if s.precio_limite is not None else None,
+             'precioStop': _dinero(s.precio_stop) if s.precio_stop is not None else None,
+             'totalEstimado': _dinero(s.total_estimado), 'nota': s.nota_cliente or None, 'estado': s.estado,
+             'creadaEn': iso(s.creada_en), 'venceEn': iso(s.vence_en),
+             'respondidaEn': iso(s.respondida_en) if s.respondida_en else None,
+             'motivoRechazo': s.motivo_rechazo or None, 'ordenId': str(s.orden_id) if s.orden_id else None}
+    if cliente_nombre is not None:
+        datos['clienteNombre'] = cliente_nombre
+    return datos
+
+
+@autenticado(INVERSIONISTA, COMISIONISTA, metodos=('GET', 'POST'))
+def solicitudes(request):
+    """GET: las del usuario según su rol (``?estado=``, ``?cliente=``). POST (inversionista):
+    envía una orden a revisión de su comisionista."""
+    if request.method == 'POST':
+        if INVERSIONISTA not in request.roles:
+            return error(403, 'SIN_PERMISO', 'Solo el inversionista envía órdenes a revisión.')
+        a = reglas.vigente_de_inversionista(request.usuario)
+        if a is None:
+            return error(404, 'SIN_ASOCIACION', 'No tiene comisionista.')
+        return JsonResponse(solicitud_json(reglas.solicitar_revision(a, request.usuario, request.datos)), status=201)
+    qs = SolicitudRevision.objects.filter(asociacion__in=_asociaciones_visibles(request))
+    reglas.vencer_solicitudes(qs)
+    estado = request.GET.get('estado')
+    if estado:
+        qs = qs.filter(estado=estado)
+    lista = list(qs.select_related('asociacion').order_by('-creada_en')[:100])
+    nombres: dict[uuid.UUID, str | None] = {}
+    if COMISIONISTA in request.roles:
+        for cliente_id in {s.asociacion.inversionista_id for s in lista}:
+            nombres[cliente_id] = externos.nombre_cliente(cliente_id)
+    return JsonResponse({'solicitudes': [solicitud_json(s, nombres.get(s.asociacion.inversionista_id))
+                                         for s in lista]})
+
+
+def _solicitud_visible(request, solicitud_id) -> SolicitudRevision:
+    s = SolicitudRevision.objects.select_related('asociacion').filter(
+        pk=solicitud_id, asociacion__in=_asociaciones_visibles(request)).first()
+    if s is None:
+        raise reglas.ReglaAsesoria('NO_ENCONTRADO', 'La orden en revisión no existe.', 404)
+    return s
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def firmar_solicitud(request, solicitud_id):
+    return JsonResponse(solicitud_json(reglas.firmar_solicitud(_solicitud_visible(request, solicitud_id),
+                                                               request.usuario)))
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def rechazar_solicitud(request, solicitud_id):
+    motivo = str(request.datos.get('motivo') or '')
+    return JsonResponse(solicitud_json(reglas.rechazar_solicitud(_solicitud_visible(request, solicitud_id),
+                                                                 request.usuario, motivo)))
+
+
+@autenticado(INVERSIONISTA, metodos=('POST',))
+def cancelar_solicitud(request, solicitud_id):
+    return JsonResponse(solicitud_json(reglas.cancelar_solicitud(_solicitud_visible(request, solicitud_id),
+                                                                 request.usuario)))
+
+
+# ---------------------------------------------------------------- perfil de inversión (HU-65)
+
+def perfil_inversion_json(p: PerfilInversion) -> dict:
+    return {'version': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
+            'objetivos': p.objetivos, 'toleranciaPerdida': p.tolerancia_perdida, 'notas': p.notas or None,
+            'creadoEn': iso(p.creado_en)}
+
+
+def _perfil_e_historial(inversionista: uuid.UUID) -> dict:
+    versiones = list(PerfilInversion.objects.filter(inversionista_id=inversionista).order_by('-version')[:50])
+    return {'actual': perfil_inversion_json(versiones[0]) if versiones else None,
+            'historial': [perfil_inversion_json(p) for p in versiones]}
+
+
+@autenticado(INVERSIONISTA, metodos=('GET', 'PUT'))
+def perfil_inversion(request):
+    """El perfil vigente y su historial; PUT guarda una versión nueva."""
+    if request.method == 'PUT':
+        reglas.guardar_perfil_inversion(request.usuario, request.datos)
+    return JsonResponse(_perfil_e_historial(request.usuario))
+
+
+@autenticado(COMISIONISTA)
+def perfil_inversion_cliente(request, cliente_id):
+    """El comisionista consulta el perfil de un cliente vigente (para definir su estrategia)."""
+    a = _cliente(request, cliente_id)
+    return JsonResponse(_perfil_e_historial(a.inversionista_id))
+
+
+# ---------------------------------------------------------------- comisiones del comisionista (HU-56)
+
+def _fecha(valor: str | None, campo: str) -> date | None:
+    if not valor:
+        return None
+    try:
+        return date.fromisoformat(valor)
+    except ValueError as exc:
+        raise reglas.ReglaAsesoria('DATOS_INVALIDOS', f'{campo} inválida', 400,
+                                   {campo: 'fecha AAAA-MM-DD'}) from exc
+
+
+def _comisiones_por_orden(ids: list[uuid.UUID]) -> dict[str, dict]:
+    """ms06 en lotes de 100 (la lista de ids va en la URL)."""
+    resultado: dict[str, dict] = {}
+    for inicio in range(0, len(ids), 100):
+        resultado.update(externos.comisiones_ordenes(ids[inicio:inicio + 100]))
+    return resultado
+
+
+def _acumular(acumulado: dict, comision: dict | None) -> None:
+    acumulado['ordenes'] += 1
+    if comision:
+        acumulado['cobradas'] += 1
+        acumulado['comisionTotal'] += Decimal(comision['total'])
+        acumulado['parteComisionista'] += Decimal(comision['parteComisionista'])
+
+
+def _resumen(a: dict) -> dict:
+    return {'ordenes': int(a['ordenes']), 'cobradas': int(a['cobradas']),
+            'comisionTotal': _dinero(a['comisionTotal']), 'parteComisionista': _dinero(a['parteComisionista'])}
+
+
+def _ordenes_en_rango(comisionista: uuid.UUID, desde: date | None, hasta: date | None) -> list[OrdenFirmada]:
+    qs = OrdenFirmada.objects.filter(asociacion__comisionista_id=comisionista).select_related('asociacion')
+    zona = timezone.get_current_timezone()
+    if desde:
+        qs = qs.filter(firmada_en__gte=datetime.combine(desde, time.min, tzinfo=zona))
+    if hasta:
+        qs = qs.filter(firmada_en__lte=datetime.combine(hasta, time.max, tzinfo=zona))
+    return list(qs.order_by('-firmada_en')[:settings.COMISIONES_MAXIMO_ORDENES])
+
+
+@autenticado(COMISIONISTA)
+def comisiones_comisionista(request):
+    """Comisiones del comisionista por orden, cliente y mes (UI-COM-06). ``?desde=&hasta=``.
+
+    La parte del comisionista sale del reparto que ms06 cobró en cada orden ejecutada; mientras
+    no exista la liquidación por periodo (HU-66), todo lo cobrado está *por liquidar*.
+    """
+    desde, hasta = _fecha(request.GET.get('desde'), 'desde'), _fecha(request.GET.get('hasta'), 'hasta')
+    if desde and hasta and desde > hasta:
+        return error(400, 'DATOS_INVALIDOS', 'desde es posterior a hasta')
+    lista = _ordenes_en_rango(request.usuario, desde, hasta)
+    cobradas = _comisiones_por_orden([o.orden_id for o in lista])
+    nombres = {c: externos.nombre_cliente(c) for c in {o.asociacion.inversionista_id for o in lista}}
+    filas: list[dict] = []
+    por_cliente: dict = defaultdict(lambda: defaultdict(Decimal))
+    por_mes: dict = defaultdict(lambda: defaultdict(Decimal))
+    total: dict = defaultdict(Decimal)
+    zona = timezone.get_current_timezone()
+    for o in lista:
+        comision = _comision_json(cobradas.get(str(o.orden_id)))
+        cliente_id = o.asociacion.inversionista_id
+        filas.append({'ordenId': str(o.orden_id), 'clienteId': str(cliente_id), 'clienteNombre': nombres[cliente_id],
+                      'ticker': o.ticker, 'lado': o.lado, 'cantidad': int(o.cantidad), 'origen': o.origen,
+                      'firmadaEn': iso(o.firmada_en), 'comision': comision,
+                      'liquidacion': 'POR_LIQUIDAR' if comision else 'SIN_COBRO'})
+        for acumulado in (por_cliente[cliente_id], por_mes[o.firmada_en.astimezone(zona).strftime('%Y-%m')], total):
+            _acumular(acumulado, comision)
+    return JsonResponse({
+        'desde': desde.isoformat() if desde else None, 'hasta': hasta.isoformat() if hasta else None,
+        'truncado': len(lista) == settings.COMISIONES_MAXIMO_ORDENES,
+        'total': {**_resumen(total), 'porLiquidar': _dinero(total['parteComisionista']), 'liquidado': '0.00'},
+        'porCliente': sorted(({'clienteId': str(c), 'clienteNombre': nombres[c], **_resumen(a)}
+                              for c, a in por_cliente.items()), key=lambda f: f['clienteNombre'] or ''),
+        'porMes': [{'periodo': m, **_resumen(a)} for m, a in sorted(por_mes.items(), reverse=True)],
+        'ordenes': filas,
+    })
 
 
 # ---------------------------------------------------------------- chat

@@ -37,6 +37,20 @@ def sobre_chat(asociacion, mensaje: dict) -> str:
     return json.dumps({'tipo': TIPO_CHAT, 'datos': datos}, ensure_ascii=False)
 
 
+def publicar(usuario, tipo: str, datos: dict) -> bool:
+    """Aviso en vivo a un usuario (revisiones y perfil de inversión); False si no llegó."""
+    cliente = _redis()
+    if cliente is None:
+        return False
+    try:
+        cliente.publish(f'usuario.{usuario}', json.dumps({'tipo': tipo, 'datos': datos}, ensure_ascii=False))
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # El cambio ya quedó guardado; el frontend lo ve en su próxima consulta.
+        log.warning('No se pudo publicar %s en usuario.%s: %s', tipo, usuario, exc)
+        return False
+    return True
+
+
 def publicar_mensaje(asociacion, mensaje: dict) -> int:
     """Publica el mensaje a las dos partes; devuelve a cuántos canales llegó (0 si no hay db04)."""
     cliente = _redis()

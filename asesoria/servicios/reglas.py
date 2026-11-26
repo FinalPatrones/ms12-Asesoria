@@ -11,6 +11,12 @@
   ``PLAN_VIGENCIA_HORAS`` vence. Al terminar la asociación, los planes pendientes se cancelan.
 - Cada firma publica ``OrdenFirmada`` (ms04 la mete en la saga, AUD-214). Todo queda en la
   bitácora de la asociación y como evento para la auditoría de ms09.
+- El cliente también puede armar una orden y **enviarla a revisión** de su comisionista
+  (HU-62, CU-19): queda PENDIENTE sin tocar ms04 ni reservar saldo; el comisionista la firma
+  (``OrdenFirmada`` con origen REVISION, no consume el monto de libre manejo porque la decidió
+  el cliente) o la rechaza con justificación. Sin respuesta en ``SOLICITUD_VIGENCIA_HORAS`` vence.
+- El cliente registra su **perfil de inversión** (HU-65, CU-30); cada cambio es una versión
+  nueva y se avisa al comisionista vigente (bitácora y aviso en vivo).
 """
 import uuid
 from datetime import timedelta
@@ -21,8 +27,18 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from ..estados import TransicionInvalida
-from ..models import Asociacion, Bitacora, EventoOutbox, ItemPlan, OrdenFirmada, PerfilComisionista, Plan
-from . import externos
+from ..models import (
+    Asociacion,
+    Bitacora,
+    EventoOutbox,
+    ItemPlan,
+    OrdenFirmada,
+    PerfilComisionista,
+    PerfilInversion,
+    Plan,
+    SolicitudRevision,
+)
+from . import externos, tiempo_real
 from .sobre import crear_sobre
 
 CENTAVO = Decimal('0.01')
@@ -126,7 +142,10 @@ def terminar(asociacion: Asociacion, actor: uuid.UUID, motivo: str) -> Asociacio
         a.save(update_fields=['estado', 'terminada_en', 'terminada_por', 'motivo_fin'])
         cancelados = a.planes.filter(estado=Plan.Estado.PENDIENTE).update(
             estado=Plan.Estado.CANCELADO, respondido_en=ahora, motivo_rechazo='Asociación terminada')
-        _bitacora(a, actor, 'ASOCIACION_TERMINADA', motivo=motivo or None, planesCancelados=cancelados)
+        solicitudes = a.solicitudes.filter(estado=SolicitudRevision.Estado.PENDIENTE).update(
+            estado=SolicitudRevision.Estado.CANCELADA, respondida_en=ahora, motivo_rechazo='Asociación terminada')
+        _bitacora(a, actor, 'ASOCIACION_TERMINADA', motivo=motivo or None, planesCancelados=cancelados,
+                  revisionesCanceladas=solicitudes or None)
         _evento('AsociacionTerminada', {**_datos_asociacion(a), 'terminadaPor': str(actor), 'motivo': motivo or None})
     return a
 
@@ -173,8 +192,9 @@ def _previsualizar(cliente: uuid.UUID, orden: dict) -> dict:
     return vista
 
 
-def _firmar(a: Asociacion, comisionista: uuid.UUID, orden: dict, vista: dict, origen: str,
-            plan: Plan | None = None, orden_id: uuid.UUID | None = None) -> OrdenFirmada:
+def _firmar(a: Asociacion, comisionista: uuid.UUID, orden: dict, vista: dict, origen: str,  # pylint: disable=too-many-arguments
+            plan: Plan | None = None, orden_id: uuid.UUID | None = None,
+            solicitud: SolicitudRevision | None = None) -> OrdenFirmada:
     total = externos.decimal(vista.get('totalEstimado')).quantize(CENTAVO)
     firmada = OrdenFirmada.objects.create(
         orden_id=orden_id or uuid.uuid4(), asociacion=a, origen=origen, plan=plan, ticker=vista['ticker'],
@@ -186,10 +206,11 @@ def _firmar(a: Asociacion, comisionista: uuid.UUID, orden: dict, vista: dict, or
         'tipoOrden': firmada.tipo_orden, 'cantidad': str(firmada.cantidad),
         'precioLimite': orden.get('precioLimite'), 'precioStop': orden.get('precioStop'),
         'totalEstimado': str(total), 'origen': origen, 'planId': str(plan.id) if plan else None,
+        'solicitudId': str(solicitud.id) if solicitud else None,
     })
     _bitacora(a, comisionista, 'ORDEN_FIRMADA', ordenId=str(firmada.orden_id), origen=origen, ticker=firmada.ticker,
               lado=firmada.lado, cantidad=str(firmada.cantidad), totalEstimado=str(total),
-              planId=str(plan.id) if plan else None)
+              planId=str(plan.id) if plan else None, solicitudId=str(solicitud.id) if solicitud else None)
     return firmada
 
 
@@ -326,3 +347,171 @@ def retirar(plan: Plan, comisionista: uuid.UUID) -> Plan:
         _bitacora(p.asociacion, comisionista, 'PLAN_RETIRADO', planId=str(p.id))
 
     return _transicionar(plan, 'retirar', marcar_retiro)
+
+
+# ---------------------------------------------------------------- revisión de órdenes del cliente (HU-62)
+
+def _aviso(usuario: uuid.UUID, tipo: str, datos: dict) -> None:
+    """Aviso en vivo (db04 → ms13) una vez confirmada la transacción; efímero, no es un evento."""
+    transaction.on_commit(lambda: tiempo_real.publicar(usuario, tipo, datos))
+
+
+def _datos_solicitud(s: SolicitudRevision) -> dict:
+    return {**_datos_asociacion(s.asociacion), 'solicitudId': str(s.id), 'ticker': s.ticker, 'lado': s.lado,
+            'cantidad': str(s.cantidad), 'totalEstimado': str(s.total_estimado), 'estado': s.estado}
+
+
+def _orden_de_solicitud(s: SolicitudRevision) -> dict:
+    orden = {'ticker': s.ticker, 'lado': s.lado, 'tipo': s.tipo_orden, 'cantidad': int(s.cantidad),
+             'confirmarEncolado': True}
+    if s.precio_limite is not None:
+        orden['precioLimite'] = str(s.precio_limite)
+    if s.precio_stop is not None:
+        orden['precioStop'] = str(s.precio_stop)
+    return orden
+
+
+def solicitar_revision(asociacion: Asociacion, inversionista: uuid.UUID, datos: dict) -> SolicitudRevision:
+    """El cliente envía una orden a su comisionista. ms04 la previsualiza con su saldo, pero no
+    se crea ni se reserva nada hasta que el comisionista la firme."""
+    nota = str(datos.get('nota') or '').strip()
+    if len(nota) > 500:
+        raise ReglaAsesoria('DATOS_INVALIDOS', 'Nota inválida', 400, {'nota': 'hasta 500 caracteres'})
+    orden = leer_orden(datos)
+    vista = _previsualizar(inversionista, orden)
+    with transaction.atomic():
+        a = Asociacion.objects.select_for_update().get(pk=asociacion.pk)
+        if a.estado != Asociacion.Estado.VIGENTE:
+            raise ReglaAsesoria('SIN_ASOCIACION', 'La asociación terminó', 404)
+        s = SolicitudRevision.objects.create(
+            asociacion=a, ticker=vista['ticker'], mercado_codigo=vista['mercadoCodigo'], lado=orden['lado'],
+            tipo_orden=orden['tipo'], cantidad=orden['cantidad'], precio_limite=orden.get('precioLimite'),
+            precio_stop=orden.get('precioStop'),
+            total_estimado=externos.decimal(vista.get('totalEstimado')).quantize(CENTAVO), nota_cliente=nota,
+            vence_en=timezone.now() + timedelta(hours=settings.SOLICITUD_VIGENCIA_HORAS))
+        s.refresh_from_db()  # precios como Decimal (llegan como texto)
+        _bitacora(a, inversionista, 'REVISION_SOLICITADA', solicitudId=str(s.id), ticker=s.ticker, lado=s.lado,
+                  cantidad=str(s.cantidad), totalEstimado=str(s.total_estimado))
+        _evento('RevisionSolicitada', {**_datos_solicitud(s), 'venceEn': s.vence_en.isoformat()})
+        _aviso(a.comisionista_id, 'asesoria.revision', _datos_solicitud(s))
+    return s
+
+
+def vencer_solicitudes(solicitudes) -> int:
+    """Pasa a EXPIRADA las pendientes cuyo plazo pasó (se llama al leerlas, como los planes)."""
+    return solicitudes.filter(estado=SolicitudRevision.Estado.PENDIENTE, vence_en__lte=timezone.now()).update(
+        estado=SolicitudRevision.Estado.EXPIRADA, respondida_en=timezone.now())
+
+
+def _pendiente(solicitud: SolicitudRevision) -> SolicitudRevision:
+    """La solicitud bloqueada, exigiendo que siga PENDIENTE y la asociación vigente."""
+    s = SolicitudRevision.objects.select_for_update().select_related('asociacion').get(pk=solicitud.pk)
+    if s.estado != SolicitudRevision.Estado.PENDIENTE:
+        raise ReglaAsesoria('REVISION_RESPONDIDA', f'La orden ya no está pendiente de revisión ({s.estado})')
+    if s.asociacion.estado != Asociacion.Estado.VIGENTE:
+        raise ReglaAsesoria('SIN_ASOCIACION', 'La asociación terminó')
+    return s
+
+
+def firmar_solicitud(solicitud: SolicitudRevision, comisionista: uuid.UUID) -> SolicitudRevision:
+    """El comisionista firma: se vuelve a previsualizar (el precio o el saldo pudieron cambiar)
+    y sale como ``OrdenFirmada`` con origen REVISION (HU-61 desde aquí)."""
+    vencer_solicitudes(SolicitudRevision.objects.filter(pk=solicitud.pk))
+    solicitud.refresh_from_db(fields=['estado'])
+    if solicitud.estado != SolicitudRevision.Estado.PENDIENTE:
+        raise ReglaAsesoria('REVISION_RESPONDIDA', f'La orden ya no está pendiente de revisión ({solicitud.estado})')
+    orden = _orden_de_solicitud(solicitud)
+    vista = _previsualizar(solicitud.asociacion.inversionista_id, orden)
+    with transaction.atomic():
+        s = _pendiente(solicitud)
+        s.orden_id = uuid.uuid4()
+        _firmar(s.asociacion, comisionista, orden, vista, OrdenFirmada.Origen.REVISION, orden_id=s.orden_id,
+                solicitud=s)
+        s.estado = SolicitudRevision.Estado.FIRMADA
+        s.total_estimado = externos.decimal(vista.get('totalEstimado')).quantize(CENTAVO)
+        s.respondida_en = timezone.now()
+        s.save(update_fields=['orden_id', 'estado', 'total_estimado', 'respondida_en'])
+        _aviso(s.asociacion.inversionista_id, 'asesoria.revision', _datos_solicitud(s))
+    return s
+
+
+def rechazar_solicitud(solicitud: SolicitudRevision, comisionista: uuid.UUID, motivo: str) -> SolicitudRevision:
+    """Rechazo con justificación obligatoria (HU-62 CA2). No hay reservas que liberar."""
+    motivo = motivo.strip()
+    if not 3 <= len(motivo) <= 300:
+        raise ReglaAsesoria('DATOS_INVALIDOS', 'La justificación es obligatoria', 400,
+                            {'motivo': 'de 3 a 300 caracteres'})
+    vencer_solicitudes(SolicitudRevision.objects.filter(pk=solicitud.pk))
+    with transaction.atomic():
+        s = _pendiente(solicitud)
+        s.estado = SolicitudRevision.Estado.RECHAZADA
+        s.motivo_rechazo = motivo
+        s.respondida_en = timezone.now()
+        s.save(update_fields=['estado', 'motivo_rechazo', 'respondida_en'])
+        _bitacora(s.asociacion, comisionista, 'REVISION_RECHAZADA', solicitudId=str(s.id), motivo=motivo)
+        _evento('RevisionRechazada', {**_datos_solicitud(s), 'motivo': motivo})
+        _aviso(s.asociacion.inversionista_id, 'asesoria.revision', _datos_solicitud(s))
+    return s
+
+
+def cancelar_solicitud(solicitud: SolicitudRevision, inversionista: uuid.UUID) -> SolicitudRevision:
+    """El cliente retira una orden que su comisionista aún no revisa."""
+    vencer_solicitudes(SolicitudRevision.objects.filter(pk=solicitud.pk))
+    with transaction.atomic():
+        s = _pendiente(solicitud)
+        s.estado = SolicitudRevision.Estado.CANCELADA
+        s.motivo_rechazo = 'Cancelada por el cliente'
+        s.respondida_en = timezone.now()
+        s.save(update_fields=['estado', 'motivo_rechazo', 'respondida_en'])
+        _bitacora(s.asociacion, inversionista, 'REVISION_CANCELADA', solicitudId=str(s.id))
+        _aviso(s.asociacion.comisionista_id, 'asesoria.revision', _datos_solicitud(s))
+    return s
+
+
+# ---------------------------------------------------------------- perfil de inversión (HU-65)
+
+def _leer_perfil_inversion(d: dict) -> dict:
+    errores = {}
+    riesgo = d.get('nivelRiesgo')
+    if riesgo not in PerfilInversion.Riesgo.values:
+        errores['nivelRiesgo'] = ' | '.join(PerfilInversion.Riesgo.values)
+    horizonte = d.get('horizonte')
+    if horizonte not in PerfilInversion.Horizonte.values:
+        errores['horizonte'] = ' | '.join(PerfilInversion.Horizonte.values)
+    objetivos = d.get('objetivos')
+    if not isinstance(objetivos, list) or not 1 <= len(objetivos) <= 5 or not all(
+            isinstance(o, str) and 1 <= len(o.strip()) <= 120 for o in objetivos):
+        errores['objetivos'] = 'lista de 1 a 5 textos de hasta 120 caracteres'
+        objetivos = []
+    tolerancia = d.get('toleranciaPerdida')
+    if not isinstance(tolerancia, int) or isinstance(tolerancia, bool) or not 0 <= tolerancia <= 100:
+        errores['toleranciaPerdida'] = 'porcentaje entero de 0 a 100'
+    notas = str(d.get('notas') or '').strip()
+    if len(notas) > 1000:
+        errores['notas'] = 'hasta 1000 caracteres'
+    if errores:
+        raise ReglaAsesoria('DATOS_INVALIDOS', 'Perfil de inversión inválido', 400, errores)
+    return {'nivel_riesgo': riesgo, 'horizonte': horizonte, 'objetivos': [o.strip() for o in objetivos],
+            'tolerancia_perdida': tolerancia, 'notas': notas}
+
+
+def guardar_perfil_inversion(inversionista: uuid.UUID, datos: dict) -> PerfilInversion:
+    """Guarda una versión nueva (nunca edita la anterior) y avisa al comisionista vigente."""
+    campos = _leer_perfil_inversion(datos)
+    try:
+        with transaction.atomic():
+            ultima = PerfilInversion.objects.filter(inversionista_id=inversionista).order_by('-version').first()
+            p = PerfilInversion.objects.create(inversionista_id=inversionista,
+                                               version=ultima.version + 1 if ultima else 1, **campos)
+            a = vigente_de_inversionista(inversionista)
+            datos_evento = {'usuarioId': str(inversionista), 'inversionistaId': str(inversionista),
+                            'versionPerfil': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
+                            'comisionistaId': str(a.comisionista_id) if a else None}
+            _evento('PerfilInversionActualizado', datos_evento)
+            if a is not None:
+                _bitacora(a, inversionista, 'PERFIL_INVERSION_ACTUALIZADO', version=p.version,
+                          nivelRiesgo=p.nivel_riesgo, horizonte=p.horizonte)
+                _aviso(a.comisionista_id, 'asesoria.perfilInversion', datos_evento)
+    except IntegrityError as exc:
+        raise ReglaAsesoria('CONFLICTO', 'Otro cambio del perfil se guardó al mismo tiempo; intente de nuevo') from exc
+    return p

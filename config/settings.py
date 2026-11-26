@@ -52,6 +52,10 @@ HTTP_TIMEOUT_SEGUNDOS = float(os.environ.get('MS12_HTTP_TIMEOUT', '5'))
 # Reglas del escenario 6.
 # Un plan que el cliente no responde vence (CU-04: "sin respuesta → Expirada").
 PLAN_VIGENCIA_HORAS = int(os.environ.get('MS12_PLAN_VIGENCIA_HORAS', '48'))
+# Plazo del comisionista para revisar una orden que le envía el cliente (HU-62 CA3).
+SOLICITUD_VIGENCIA_HORAS = int(os.environ.get('MS12_SOLICITUD_VIGENCIA_HORAS', '24'))
+# Tope de órdenes en el resumen de comisiones del comisionista (UI-COM-06).
+COMISIONES_MAXIMO_ORDENES = 1000
 # Tope del monto de libre manejo que un inversionista puede autorizar (USD).
 MONTO_AUTORIZADO_MAXIMO = int(os.environ.get('MS12_MONTO_AUTORIZADO_MAXIMO', '1000000'))
 MENSAJE_LARGO_MAXIMO = 2000

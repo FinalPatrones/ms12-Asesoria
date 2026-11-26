@@ -8,6 +8,9 @@
   monto autorizado (o cuando prefiere pedir aprobación). El cliente las aprueba o rechaza.
 - ``OrdenFirmada``: cada orden que el comisionista firmó para un cliente (``orden_id`` es
   el id de la orden en ms04).
+- ``SolicitudRevision``: orden que el cliente envía a su comisionista para que la firme o la
+  rechace (HU-62); al firmarse se vuelve una ``OrdenFirmada`` con origen REVISION.
+- ``PerfilInversion``: nivel de riesgo y objetivos del cliente, versionado (HU-65).
 - ``Mensaje``: chat de la asociación.
 - ``Bitacora``: trazabilidad de la relación (append-only por convención; nunca se edita).
 - ``EventoOutbox``: eventos por publicar en inf02.
@@ -144,6 +147,7 @@ class OrdenFirmada(models.Model):
     class Origen(models.TextChoices):
         MANDATO = 'MANDATO', 'Dentro del monto de libre manejo'
         PLAN = 'PLAN', 'Plan aprobado por el cliente'
+        REVISION = 'REVISION', 'Orden del cliente revisada y firmada por el comisionista'
 
     orden_id = models.UUIDField(primary_key=True)
     asociacion = models.ForeignKey(Asociacion, on_delete=models.PROTECT, related_name='ordenes')
@@ -161,6 +165,80 @@ class OrdenFirmada(models.Model):
     class Meta:
         db_table = 'orden_firmada'
         indexes = [models.Index(fields=['asociacion', '-firmada_en'], name='orden_asociacion_idx')]
+
+
+class SolicitudRevision(models.Model):
+    """Orden que el cliente arma y envía a su comisionista para que la revise (HU-62, CU-19).
+
+    Mientras está PENDIENTE no existe en ms04 ni reserva saldo: si el comisionista la firma
+    sale como ``OrdenFirmada`` (origen REVISION); si la rechaza, vence o el cliente la
+    cancela, no hay nada que liberar.
+    """
+
+    class Estado(models.TextChoices):
+        PENDIENTE = 'PENDIENTE', 'Esperando la revisión del comisionista'
+        FIRMADA = 'FIRMADA', 'Firmada por el comisionista'
+        RECHAZADA = 'RECHAZADA', 'Rechazada por el comisionista'
+        EXPIRADA = 'EXPIRADA', 'Sin revisión a tiempo'
+        CANCELADA = 'CANCELADA', 'Cancelada (por el cliente o al terminar la asociación)'
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4)
+    asociacion = models.ForeignKey(Asociacion, on_delete=models.PROTECT, related_name='solicitudes')
+    ticker = models.CharField(max_length=12)
+    mercado_codigo = models.CharField(max_length=10)
+    lado = models.CharField(max_length=6)
+    tipo_orden = models.CharField(max_length=12)
+    cantidad = models.DecimalField(max_digits=12, decimal_places=0)
+    precio_limite = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    precio_stop = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    total_estimado = models.DecimalField(max_digits=14, decimal_places=2)
+    nota_cliente = models.CharField(max_length=500, blank=True)
+    estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PENDIENTE)
+    creada_en = models.DateTimeField(auto_now_add=True)
+    vence_en = models.DateTimeField()
+    respondida_en = models.DateTimeField(null=True, blank=True)
+    motivo_rechazo = models.CharField(max_length=300, blank=True)
+    # Id de la orden en ms04 cuando el comisionista la firma.
+    orden_id = models.UUIDField(null=True, blank=True, unique=True)
+
+    class Meta:
+        db_table = 'solicitud_revision'
+        indexes = [models.Index(fields=['asociacion', 'estado'], name='solicitud_asociacion_idx')]
+
+
+class PerfilInversion(models.Model):
+    """Perfil de inversión del cliente (HU-65, RF-53, CU-30): cada cambio es una versión nueva.
+
+    Nunca se edita una versión: la vigente es la de mayor ``version``. Es del inversionista,
+    no de la asociación, para que lo conserve si cambia de comisionista.
+    """
+
+    class Riesgo(models.TextChoices):
+        CONSERVADOR = 'CONSERVADOR', 'Conservador'
+        MODERADO = 'MODERADO', 'Moderado'
+        AGRESIVO = 'AGRESIVO', 'Agresivo'
+
+    class Horizonte(models.TextChoices):
+        CORTO = 'CORTO', 'Menos de 1 año'
+        MEDIANO = 'MEDIANO', 'De 1 a 5 años'
+        LARGO = 'LARGO', 'Más de 5 años'
+
+    id = models.BigAutoField(primary_key=True)
+    inversionista_id = models.UUIDField()
+    version = models.PositiveIntegerField()
+    nivel_riesgo = models.CharField(max_length=12, choices=Riesgo.choices)
+    horizonte = models.CharField(max_length=8, choices=Horizonte.choices)
+    objetivos = models.JSONField(default=list)
+    tolerancia_perdida = models.PositiveSmallIntegerField()
+    notas = models.TextField(max_length=1000, blank=True)
+    creado_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'perfil_inversion'
+        constraints = [
+            models.UniqueConstraint(fields=['inversionista_id', 'version'], name='perfil_inversion_version_unica'),
+            models.CheckConstraint(condition=Q(tolerancia_perdida__lte=100), name='tolerancia_perdida_porcentaje'),
+        ]
 
 
 class Mensaje(models.Model):
