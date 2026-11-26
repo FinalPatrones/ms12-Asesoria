@@ -20,6 +20,8 @@ tags:
   - name: Comisionista
   - name: Planes y órdenes
   - name: Chat
+  - name: Revisión de órdenes del cliente
+  - name: Perfil de inversión
   - name: Interno · solo red backend
 components:
   securitySchemes:
@@ -27,6 +29,7 @@ components:
   parameters:
     clienteId: {name: clienteId, in: path, required: true, schema: {type: string, format: uuid}}
     planId: {name: planId, in: path, required: true, schema: {type: string, format: uuid}}
+    solicitudId: {name: solicitudId, in: path, required: true, schema: {type: string, format: uuid}}
   schemas:
     Error:
       type: object
@@ -45,6 +48,17 @@ components:
         precioLimite: {type: string, example: '228.50'}
         precioStop: {type: string}
         justificacion: {type: string, description: Se guarda en el plan si la orden excede el monto}
+    PerfilInversion:
+      type: object
+      required: [nivelRiesgo, horizonte, objetivos, toleranciaPerdida]
+      properties:
+        nivelRiesgo: {type: string, enum: [CONSERVADOR, MODERADO, AGRESIVO]}
+        horizonte: {type: string, enum: [CORTO, MEDIANO, LARGO]}
+        objetivos: {type: array, minItems: 1, maxItems: 5, items: {type: string, maxLength: 120}}
+        toleranciaPerdida: {type: integer, minimum: 0, maximum: 100, description: Porcentaje}
+        notas: {type: string, maxLength: 1000}
+      example: {nivelRiesgo: MODERADO, horizonte: MEDIANO, objetivos: [Jubilación, Comprar vivienda],
+                toleranciaPerdida: 15, notas: Prefiero tecnología}
   responses:
     Error: {description: Error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
 security:
@@ -212,6 +226,93 @@ paths:
       tags: [Planes y órdenes]
       summary: Trazabilidad de la asociación (quién hizo qué y cuándo)
       responses: {'200': {description: '{ bitacora: [...] }'}}
+  /asesoria/solicitudes:
+    get:
+      tags: [Revisión de órdenes del cliente]
+      summary: Órdenes enviadas a revisión (las del cliente o la cola del comisionista)
+      description: Vence las pendientes cuyo plazo pasó (MS12_SOLICITUD_VIGENCIA_HORAS, 24 h por defecto).
+      parameters:
+        - {name: estado, in: query, schema: {type: string, enum: [PENDIENTE, FIRMADA, RECHAZADA, EXPIRADA, CANCELADA]}}
+        - {name: cliente, in: query, schema: {type: string, format: uuid}, description: Solo comisionista}
+      responses: {'200': {description: '{ solicitudes: [...] } (con clienteNombre para el comisionista)'}}
+    post:
+      tags: [Revisión de órdenes del cliente]
+      summary: El inversionista envía una orden a revisión de su comisionista (HU-62, CU-19)
+      description: >-
+        ms04 la previsualiza con el saldo del cliente, pero no se crea ni se reserva nada hasta
+        que el comisionista la firme. Avisa al comisionista en vivo (db04 → ms13).
+      requestBody:
+        content:
+          application/json:
+            example: {ticker: AAPL, lado: COMPRA, tipo: LIMIT, cantidad: 5, precioLimite: '190.50',
+                      nota: Quiero entrar antes de resultados}
+      responses:
+        '201': {description: Solicitud PENDIENTE}
+        '400': {$ref: '#/components/responses/Error'}
+        '404': {description: SIN_ASOCIACION}
+        '409': {description: FONDOS_INSUFICIENTES}
+        '422': {description: ORDEN_INVALIDA (ms04)}
+  /asesoria/solicitudes/{solicitudId}/firmar:
+    post:
+      tags: [Revisión de órdenes del cliente]
+      summary: El comisionista firma la orden del cliente
+      description: >-
+        Vuelve a previsualizar y publica OrdenFirmada con origen REVISION y solicitudId (ms04 la
+        mete en la saga). No consume el monto de libre manejo: la decidió el cliente.
+      parameters: [{$ref: '#/components/parameters/solicitudId'}]
+      responses:
+        '200': {description: Solicitud FIRMADA con ordenId}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: 'REVISION_RESPONDIDA, SIN_ASOCIACION o FONDOS_INSUFICIENTES'}
+  /asesoria/solicitudes/{solicitudId}/rechazar:
+    post:
+      tags: [Revisión de órdenes del cliente]
+      summary: El comisionista la rechaza con justificación (obligatoria)
+      parameters: [{$ref: '#/components/parameters/solicitudId'}]
+      requestBody: {content: {application/json: {example: {motivo: El precio límite está muy lejos del mercado}}}}
+      responses:
+        '200': {description: Solicitud RECHAZADA}
+        '400': {description: DATOS_INVALIDOS (motivo de 3 a 300 caracteres)}
+        '409': {description: REVISION_RESPONDIDA}
+  /asesoria/solicitudes/{solicitudId}/cancelar:
+    post:
+      tags: [Revisión de órdenes del cliente]
+      summary: El inversionista cancela una orden que aún no se revisa
+      parameters: [{$ref: '#/components/parameters/solicitudId'}]
+      responses: {'200': {description: Solicitud CANCELADA}, '409': {description: REVISION_RESPONDIDA}}
+  /asesoria/perfil-inversion:
+    get:
+      tags: [Perfil de inversión]
+      summary: Perfil de inversión vigente y su historial (HU-65, CU-30)
+      responses: {'200': {description: '{ actual: PerfilInversion | null, historial: [...] }'}}
+    put:
+      tags: [Perfil de inversión]
+      summary: Guarda una versión nueva (nunca edita la anterior)
+      description: Avisa al comisionista vigente (bitácora y aviso en vivo) y publica PerfilInversionActualizado.
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/PerfilInversion'}}}}
+      responses:
+        '200': {description: '{ actual, historial }'}
+        '400': {$ref: '#/components/responses/Error'}
+        '409': {description: CONFLICTO (dos versiones a la vez)}
+  /asesoria/clientes/{clienteId}/perfil-inversion:
+    get:
+      tags: [Comisionista]
+      summary: Perfil de inversión de un cliente vigente
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
+      responses: {'200': {description: '{ actual, historial }'}, '404': {$ref: '#/components/responses/Error'}}
+  /asesoria/comisiones:
+    get:
+      tags: [Comisionista]
+      summary: Comisiones del comisionista por orden, cliente y mes (HU-56, UI-COM-06)
+      description: >-
+        Reparto cobrado por ms06 en cada orden firmada (hasta 1000). Mientras no exista la
+        liquidación por periodo (HU-66), todo lo cobrado está POR_LIQUIDAR.
+      parameters:
+        - {name: desde, in: query, schema: {type: string, format: date}}
+        - {name: hasta, in: query, schema: {type: string, format: date}}
+      responses:
+        '200': {description: '{ desde, hasta, truncado, total, porCliente, porMes, ordenes }'}
+        '400': {$ref: '#/components/responses/Error'}
   /interno/asociaciones/vigente:
     get:
       tags: [Interno · solo red backend]

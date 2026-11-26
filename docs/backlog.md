@@ -2,6 +2,8 @@
 
 ## Hecho
 
+- [x] 25-nov · **Revisión de órdenes del cliente (HU-62, CU-19, UI-COM-03), perfil de inversión (HU-65, CU-30, UI-INV-24) y comisiones del comisionista (HU-56, UI-COM-06).** Modelos `SolicitudRevision` y `PerfilInversion` (migración `0002`), origen `REVISION` en `OrdenFirmada`, endpoints `/asesoria/solicitudes[/{id}/firmar|rechazar|cancelar]`, `/asesoria/perfil-inversion`, `/asesoria/clientes/{id}/perfil-inversion` y `/asesoria/comisiones`, eventos `RevisionSolicitada`, `RevisionRechazada` y `PerfilInversionActualizado`, avisos en vivo `asesoria.revision` y `asesoria.perfilInversion`. 49 pruebas, cobertura 95 %, Postman 40 peticiones y 43 aserciones. Rama `feat/ms12/asesoria/revision-y-perfil-inversion`. Apunte `2026-11-25-revision-perfil-comisiones.md`.
+
 - [x] 22-nov · **Patrón State del ciclo de vida de la propuesta (`Plan`).** La lógica de transiciones (PENDIENTE → APROBADO/RECHAZADO/EXPIRADO/CANCELADO) pasa de `if estado != PENDIENTE` dispersos a `asesoria/estados.py`: una clase por estado con sus transiciones válidas (`aprobar`, `rechazar`, `retirar`, `cancelar`, `vencer`) y el `Plan` como *Context* que delega. El efecto de cada transición (firmar órdenes, bitácora, eventos) se inyecta como callback, así que endpoints, eventos y respuestas no cambian. Sin migración (el modelo es el mismo). `estados.py` y `models.py` al 100 % de cobertura; 31 pruebas, Ruff y Pylint 10/10, cobertura 94 %. Verificación funcional de solo lectura contra la VPS (`/salud` 200, rutas de planes activas). Rama `feat/ms12/asesoria/patron-state`. (patrones-diseno-propuestas.md, ms12 · State.)
 
 - [x] 19-nov · `GET /asesoria/ordenes` con la comisión real de ms06 (`comision`). Rama `feat/ms12/asesoria/reparto-real-comision`.
@@ -13,6 +15,9 @@
 
 ## Pendiente
 
-- [ ] Revisión de órdenes que crea el propio cliente (CU-19, RF-31): hoy el cliente con comisionista opera solo, sin pasar por revisión.
+- [ ] Liquidación de comisiones por periodo (HU-66, UI-ADM-05): hoy `/asesoria/comisiones` marca todo lo cobrado como `POR_LIQUIDAR`; falta el cierre de periodo en ms06 (`/api/comisionistas/me/liquidaciones` ya está enrutado en inf04, sin endpoint).
+- [ ] ms04: el motivo de la traza de una orden firmada con `origen: REVISION` dice "dentro del monto de libre manejo" (solo distingue PLAN); agregar el texto para REVISION en `FirmasServicio.motivoFirma`.
+- [ ] ms08: avisar por correo/WhatsApp la orden enviada a revisión y su respuesta (hoy solo llega en vivo por ms13).
+- [ ] Decidir con el cliente si la revisión es obligatoria para todo cliente con comisionista (HU-62 CA1). Hoy es opcional: el cliente elige "Enviar a revisión de mi comisionista" en Operar.
 - [ ] Reporte mensual al cliente con ganancias y comisiones (escenario 6) en ms10.
 - [ ] Avisos de plan nuevo y mensaje nuevo por ms08 (hoy ms08 ignora los eventos de ms12).
