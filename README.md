@@ -101,3 +101,9 @@ make integracion MS12_URL=http://127.0.0.1:8112
 ```
 
 **Última verificación (22-nov, patrón State).** `make calidad` local: compileall, Ruff (sin hallazgos), Pylint 10.00/10, 31 pruebas (incluye `EstadoPlanTests` para las transiciones del patrón State), cobertura 94 % (`estados.py` y `models.py` al 100 %). Verificación funcional **de solo lectura** contra la VPS (`ubuntu@172.195.105.49`), sin cambios ni despliegues en el servidor: `acciones-ud-ms12` y su publicador en ejecución; `GET /salud` → `200 {"servicio": "ms12", "estado": "ok"}`; las rutas `/asesoria/planes`, `/asesoria/planes/{planId}/aprobar|rechazar|retirar` siguen publicadas en `/docs/openapi.json`; migraciones al día (`No migrations to apply`).
+
+## Licencia
+
+Software propietario. © 2026 Daniel Mateo Ballesteros Molina, Carlos Alberto Barriga Gamez, Laura Culma y Alejandro Nuñez. Todos los derechos reservados.
+
+No se permite usar, copiar, modificar, distribuir ni desplegar este código sin autorización escrita de los titulares. El docente y los evaluadores de la Universidad Distrital pueden consultarlo y ejecutarlo para revisarlo y calificarlo. Las dependencias de terceros conservan sus propias licencias. Las condiciones completas están en [`LICENSE`](LICENSE).
