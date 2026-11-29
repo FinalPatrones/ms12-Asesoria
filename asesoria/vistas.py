@@ -148,11 +148,27 @@ def plan_json(p: Plan) -> dict:
 
 
 def _comision_json(c: dict | None) -> dict | None:
-    """Comisión real de ms06 con dos decimales; null si la orden aún no se ha liquidado."""
+    """Comisión real de ms06 con dos decimales; null si la orden aún no se ha liquidado.
+
+    ``parteLiquidada`` es lo ya pagado al comisionista y ``liquidacionId`` el pago más reciente
+    (HU-66); un ms06 anterior al 28-nov no los manda y la orden queda por liquidar.
+    """
     if not c:
         return None
-    return {clave: _dinero(externos.decimal(c.get(clave)))
-            for clave in ('base', 'porcentaje', 'total', 'parteAccionesUd', 'parteComisionista')}
+    datos = {clave: _dinero(externos.decimal(c.get(clave)))
+             for clave in ('base', 'porcentaje', 'total', 'parteAccionesUd', 'parteComisionista', 'parteLiquidada')}
+    datos['liquidacionId'] = str(c['liquidacionId']) if c.get('liquidacionId') else None
+    return datos
+
+
+def estado_liquidacion(comision: dict | None) -> str:
+    """``SIN_COBRO`` (sin ejecutar), ``POR_LIQUIDAR``, ``PARCIAL`` o ``LIQUIDADA`` (ya pagada)."""
+    if not comision:
+        return 'SIN_COBRO'
+    pagado = Decimal(comision['parteLiquidada'])
+    if pagado <= 0:
+        return 'POR_LIQUIDAR'
+    return 'LIQUIDADA' if pagado >= Decimal(comision['parteComisionista']) else 'PARCIAL'
 
 
 def orden_json(o: OrdenFirmada, ms04: dict | None, comision: dict | None = None) -> dict:
@@ -534,6 +550,7 @@ def _acumular(acumulado: dict, comision: dict | None) -> None:
         acumulado['cobradas'] += 1
         acumulado['comisionTotal'] += Decimal(comision['total'])
         acumulado['parteComisionista'] += Decimal(comision['parteComisionista'])
+        acumulado['liquidado'] += Decimal(comision['parteLiquidada'])
 
 
 def _resumen(a: dict) -> dict:
@@ -555,8 +572,8 @@ def _ordenes_en_rango(comisionista: uuid.UUID, desde: date | None, hasta: date |
 def comisiones_comisionista(request):
     """Comisiones del comisionista por orden, cliente y mes (UI-COM-06). ``?desde=&hasta=``.
 
-    La parte del comisionista sale del reparto que ms06 cobró en cada orden ejecutada; mientras
-    no exista la liquidación por periodo (HU-66), todo lo cobrado está *por liquidar*.
+    La parte del comisionista sale del reparto que ms06 cobró en cada orden ejecutada. Lo que
+    un administrador ya le pagó (HU-66) cuenta como *liquidado*; el resto, *por liquidar*.
     """
     desde, hasta = _fecha(request.GET.get('desde'), 'desde'), _fecha(request.GET.get('hasta'), 'hasta')
     if desde and hasta and desde > hasta:
@@ -575,13 +592,14 @@ def comisiones_comisionista(request):
         filas.append({'ordenId': str(o.orden_id), 'clienteId': str(cliente_id), 'clienteNombre': nombres[cliente_id],
                       'ticker': o.ticker, 'lado': o.lado, 'cantidad': int(o.cantidad), 'origen': o.origen,
                       'firmadaEn': iso(o.firmada_en), 'comision': comision,
-                      'liquidacion': 'POR_LIQUIDAR' if comision else 'SIN_COBRO'})
+                      'liquidacion': estado_liquidacion(comision)})
         for acumulado in (por_cliente[cliente_id], por_mes[o.firmada_en.astimezone(zona).strftime('%Y-%m')], total):
             _acumular(acumulado, comision)
     return JsonResponse({
         'desde': desde.isoformat() if desde else None, 'hasta': hasta.isoformat() if hasta else None,
         'truncado': len(lista) == settings.COMISIONES_MAXIMO_ORDENES,
-        'total': {**_resumen(total), 'porLiquidar': _dinero(total['parteComisionista']), 'liquidado': '0.00'},
+        'total': {**_resumen(total), 'porLiquidar': _dinero(total['parteComisionista'] - total['liquidado']),
+                  'liquidado': _dinero(total['liquidado'])},
         'porCliente': sorted(({'clienteId': str(c), 'clienteNombre': nombres[c], **_resumen(a)}
                               for c, a in por_cliente.items()), key=lambda f: f['clienteNombre'] or ''),
         'porMes': [{'periodo': m, **_resumen(a)} for m, a in sorted(por_mes.items(), reverse=True)],

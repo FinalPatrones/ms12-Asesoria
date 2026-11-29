@@ -284,7 +284,8 @@ class OrdenesChatBitacoraTests(Base):
         lista = self.inv('GET', '/asesoria/ordenes').json()['ordenes']
         self.assertEqual((lista[0]['estado'], lista[0]['origen']), ('EJECUTADA', 'MANDATO'))
         self.assertEqual(lista[0]['comision'], {'base': '400.00', 'porcentaje': '2.00', 'total': '8.00',
-                                                'parteAccionesUd': '4.80', 'parteComisionista': '3.20'})
+                                                'parteAccionesUd': '4.80', 'parteComisionista': '3.20',
+                                            'parteLiquidada': '0.00', 'liquidacionId': None})
         self.comisiones.return_value = {}
         self.estado.side_effect = externos.ServicioNoDisponible('ms04')
         sin_ms04 = self.com('GET', '/asesoria/ordenes').json()['ordenes'][0]
