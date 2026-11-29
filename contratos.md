@@ -50,7 +50,7 @@
 | POST | `/asesoria/solicitudes/{id}/cancelar` | JWT · inversionista | → 200 CANCELADA. |
 | GET, PUT | `/asesoria/perfil-inversion` | JWT · inversionista | `{ actual, historial }`; PUT `{ nivelRiesgo, horizonte, objetivos[1..5], toleranciaPerdida (0..100), notas? }` guarda una versión nueva. |
 | GET | `/asesoria/clientes/{id}/perfil-inversion` | JWT · comisionista (solo sus clientes) | Perfil del cliente con su historial. |
-| GET | `/asesoria/comisiones?desde=&hasta=` | JWT · comisionista | Comisiones por orden, cliente y mes (reparto cobrado por ms06); `liquidacion: POR_LIQUIDAR \| SIN_COBRO` mientras no exista HU-66. |
+| GET | `/asesoria/comisiones?desde=&hasta=` | JWT · comisionista | Comisiones por orden, cliente y mes (reparto cobrado por ms06); **28-nov (HU-66):** `liquidacion: SIN_COBRO \| POR_LIQUIDAR \| PARCIAL \| LIQUIDADA` según lo que el administrador ya pagó en ms06 (`comision.parteLiquidada` frente a `parteComisionista`; `comision.liquidacionId` es el pago más reciente). `total.liquidado` suma lo pagado y `total.porLiquidar` el resto. Las liquidaciones mismas las sirve ms06 en `/api/comisionistas/me/liquidaciones`. |
 | GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `{ vigente }` (AUD-232). |
 
 ## Chat en vivo (db04 → ms13 → `/ws`)

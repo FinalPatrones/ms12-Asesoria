@@ -15,7 +15,7 @@
 
 ## Pendiente
 
-- [ ] Liquidación de comisiones por periodo (HU-66, UI-ADM-05): hoy `/asesoria/comisiones` marca todo lo cobrado como `POR_LIQUIDAR`; falta el cierre de periodo en ms06 (`/api/comisionistas/me/liquidaciones` ya está enrutado en inf04, sin endpoint).
+- [x] 28-nov · Estado de liquidación (HU-66): `/asesoria/comisiones` y `/asesoria/ordenes` muestran `LIQUIDADA`, `PARCIAL` o `POR_LIQUIDAR` con `parteLiquidada` y `liquidacionId` de ms06; `total.liquidado` real. Rama `feat/ms12/asesoria/estado-liquidacion-comisiones`. Apunte `2026-11-28-estado-liquidacion-comisiones.md`.
 - [ ] ms04: el motivo de la traza de una orden firmada con `origen: REVISION` dice "dentro del monto de libre manejo" (solo distingue PLAN); agregar el texto para REVISION en `FirmasServicio.motivoFirma`.
 - [ ] ms08: avisar por correo/WhatsApp la orden enviada a revisión y su respuesta (hoy solo llega en vivo por ms13).
 - [ ] Decidir con el cliente si la revisión es obligatoria para todo cliente con comisionista (HU-62 CA1). Hoy es opcional: el cliente elige "Enviar a revisión de mi comisionista" en Operar.

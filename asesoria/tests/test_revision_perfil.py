@@ -197,6 +197,26 @@ class ComisionesTests(Base):
         self.assertEqual(por_orden, {cobrada: 'POR_LIQUIDAR', sin_cobro: 'SIN_COBRO'})
         self.assertFalse(datos['truncado'])
 
+    def test_lo_pagado_por_un_administrador_queda_liquidado(self):
+        self.asociar(monto='5000')
+        pagada, parcial, pendiente = self.firmar(), self.firmar(), self.firmar()
+        liquidacion = str(uuid.uuid4())
+        cobro = {'base': '500', 'porcentaje': '1', 'total': '5', 'parteAccionesUd': '2', 'parteComisionista': '3'}
+        self.comisiones.return_value = {
+            pagada: {**cobro, 'parteLiquidada': '3.00', 'liquidacionId': liquidacion},
+            parcial: {**cobro, 'parteLiquidada': '1.00', 'liquidacionId': liquidacion},
+            pendiente: {**cobro, 'parteLiquidada': 0, 'liquidacionId': None},
+        }
+        datos = self.com('GET', '/asesoria/comisiones').json()
+        self.assertEqual(datos['total']['parteComisionista'], '9.00')
+        self.assertEqual((datos['total']['liquidado'], datos['total']['porLiquidar']), ('4.00', '5.00'))
+        filas = {f['ordenId']: f for f in datos['ordenes']}
+        self.assertEqual({o: f['liquidacion'] for o, f in filas.items()},
+                         {pagada: 'LIQUIDADA', parcial: 'PARCIAL', pendiente: 'POR_LIQUIDAR'})
+        self.assertEqual(filas[pagada]['comision']['liquidacionId'], liquidacion)
+        self.assertEqual(filas[pendiente]['comision']['parteLiquidada'], '0.00')
+        self.assertIsNone(filas[pendiente]['comision']['liquidacionId'])
+
     def test_filtro_de_fechas_y_permisos(self):
         self.asociar()
         self.firmar()
