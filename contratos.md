@@ -23,6 +23,15 @@
 - **Perfil de inversión (25-nov, HU-65, CU-30):** nivel de riesgo, horizonte, objetivos y pérdida
   tolerable del inversionista, versionado (cada cambio es una versión nueva). Es del inversionista,
   no de la asociación; se avisa al comisionista vigente.
+- **Perfilamiento de riesgo ponderado (02-dic):** el nivel ya no lo elige el cliente. Se calcula con
+  dos factores que da en su perfil: **ingresos mensuales (60 %)**, en salarios mínimos de Colombia en
+  USD (`MS12_SALARIO_MINIMO_USD`, 560.10 por defecto: SMMLV 2026 $1.750.905 / TRM $3.126,08): < 4 Bajo,
+  4 a 10 Medio, > 10 Alto; y **dependientes económicos (40 %)**: ≥ 3 Bajo, 1–2 Medio, 0 Alto. Cada
+  factor vale 1, 2 o 3; puntaje = 0,6 × ingresos + 0,4 × dependientes, redondeado al nivel más cercano
+  (< 1,5 Bajo; 1,5–2,5 Medio; > 2,5 Alto). Se guarda como `CONSERVADOR` (Bajo), `MODERADO` (Medio) o
+  `AGRESIVO` (Alto), junto con el salario y el puntaje usados. El comisionista vigente confirma los
+  dependientes; la confirmación se conserva mientras el dato no cambie. Las versiones anteriores
+  conservan su nivel (`evaluacion: null`).
 
 ## Endpoints REST
 
@@ -48,8 +57,9 @@
 | POST | `/asesoria/solicitudes/{id}/firmar` | JWT · comisionista | → 200 FIRMADA con `ordenId`; 409 `REVISION_RESPONDIDA` o `FONDOS_INSUFICIENTES`. |
 | POST | `/asesoria/solicitudes/{id}/rechazar` | JWT · comisionista | `{ motivo }` (3 a 300) → 200 RECHAZADA. |
 | POST | `/asesoria/solicitudes/{id}/cancelar` | JWT · inversionista | → 200 CANCELADA. |
-| GET, PUT | `/asesoria/perfil-inversion` | JWT · inversionista | `{ actual, historial }`; PUT `{ nivelRiesgo, horizonte, objetivos[1..5], toleranciaPerdida (0..100), notas? }` guarda una versión nueva. |
+| GET, PUT | `/asesoria/perfil-inversion` | JWT · inversionista | `{ actual, historial, salarioMinimoUsd }`; PUT `{ ingresoMensualUsd, dependientes (0..30), horizonte, objetivos[1..5], toleranciaPerdida (0..100), notas? }` guarda una versión nueva. **Desde el 02-dic el `nivelRiesgo` lo calcula ms12** con el modelo ponderado (ver abajo); si se envía, se ignora. |
 | GET | `/asesoria/clientes/{id}/perfil-inversion` | JWT · comisionista (solo sus clientes) | Perfil del cliente con su historial. |
+| POST | `/asesoria/clientes/{id}/perfil-inversion/confirmar-dependientes` | JWT · comisionista (solo sus clientes) | Confirma los dependientes de la versión vigente (`dependientesConfirmados { por, en }`); 409 `SIN_PERFIL` si aún no los registró. |
 | GET | `/asesoria/comisiones?desde=&hasta=` | JWT · comisionista | Comisiones por orden, cliente y mes (reparto cobrado por ms06); **28-nov (HU-66):** `liquidacion: SIN_COBRO \| POR_LIQUIDAR \| PARCIAL \| LIQUIDADA` según lo que el administrador ya pagó en ms06 (`comision.parteLiquidada` frente a `parteComisionista`; `comision.liquidacionId` es el pago más reciente). `total.liquidado` suma lo pagado y `total.porLiquidar` el resto. Las liquidaciones mismas las sirve ms06 en `/api/comisionistas/me/liquidaciones`. |
 | GET | `/interno/asociaciones/vigente?comisionistaId=&clienteId=` | Red backend (ms01) | `{ vigente }` (AUD-232). |
 

@@ -226,11 +226,23 @@ class PerfilInversion(models.Model):
     id = models.BigAutoField(primary_key=True)
     inversionista_id = models.UUIDField()
     version = models.PositiveIntegerField()
+    # Desde el 02-dic lo calcula ms12 (servicios/riesgo.py): Bajo = CONSERVADOR,
+    # Medio = MODERADO, Alto = AGRESIVO. Las versiones anteriores lo eligió el cliente.
     nivel_riesgo = models.CharField(max_length=12, choices=Riesgo.choices)
     horizonte = models.CharField(max_length=8, choices=Horizonte.choices)
     objetivos = models.JSONField(default=list)
     tolerancia_perdida = models.PositiveSmallIntegerField()
     notas = models.TextField(max_length=1000, blank=True)
+    # Factores del modelo ponderado (nulos en las versiones anteriores al 02-dic).
+    ingreso_mensual_usd = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    dependientes = models.PositiveSmallIntegerField(null=True, blank=True)
+    # Salario mínimo (USD) con el que se calculó y el puntaje: la versión no cambia si
+    # después se actualiza el salario de referencia.
+    salario_minimo_usd = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    puntaje_riesgo = models.DecimalField(max_digits=3, decimal_places=2, null=True, blank=True)
+    # El comisionista vigente confirma el número de dependientes al revisar el perfil.
+    dependientes_confirmados_por = models.UUIDField(null=True, blank=True)
+    dependientes_confirmados_en = models.DateTimeField(null=True, blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:

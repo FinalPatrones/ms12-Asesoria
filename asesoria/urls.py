@@ -17,6 +17,7 @@ urlpatterns_asesoria = [
     path('clientes/<uuid:cliente_id>/planes', vistas.nuevo_plan),
     path('clientes/<uuid:cliente_id>/chat', vistas.chat_comisionista),
     path('clientes/<uuid:cliente_id>/perfil-inversion', vistas.perfil_inversion_cliente),
+    path('clientes/<uuid:cliente_id>/perfil-inversion/confirmar-dependientes', vistas.confirmar_dependientes),
     path('planes', vistas.planes),
     path('planes/<uuid:plan_id>/aprobar', vistas.aprobar),
     path('planes/<uuid:plan_id>/rechazar', vistas.rechazar),

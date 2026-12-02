@@ -1011,7 +1011,7 @@
         "url": "{{baseUrl}}/asesoria/perfil-inversion",
         "body": {
           "mode": "raw",
-          "raw": "{\"nivelRiesgo\": \"X\", \"horizonte\": \"MEDIANO\", \"objetivos\": [], \"toleranciaPerdida\": 150}"
+          "raw": "{\"ingresoMensualUsd\": -1, \"horizonte\": \"MEDIANO\", \"objetivos\": [], \"toleranciaPerdida\": 150}"
         }
       },
       "event": [
@@ -1019,7 +1019,7 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test('400 con campos', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().errores).to.have.keys('nivelRiesgo', 'objetivos', 'toleranciaPerdida'); });"
+              "pm.test('400 con campos', () => { pm.response.to.have.status(400); pm.expect(pm.response.json().errores).to.have.keys('ingresoMensualUsd', 'dependientes', 'objetivos', 'toleranciaPerdida'); });"
             ]
           }
         }
@@ -1046,7 +1046,7 @@
         "url": "{{baseUrl}}/asesoria/perfil-inversion",
         "body": {
           "mode": "raw",
-          "raw": "{\"nivelRiesgo\": \"MODERADO\", \"horizonte\": \"MEDIANO\", \"objetivos\": [\"Jubilación\", \"Comprar vivienda\"], \"toleranciaPerdida\": 15, \"notas\": \"Prefiero tecnología\"}"
+          "raw": "{\"ingresoMensualUsd\": \"3000\", \"dependientes\": 1, \"horizonte\": \"MEDIANO\", \"objetivos\": [\"Jubilación\", \"Comprar vivienda\"], \"toleranciaPerdida\": 15, \"notas\": \"Prefiero tecnología\"}"
         }
       },
       "event": [
@@ -1054,7 +1054,7 @@
           "listen": "test",
           "script": {
             "exec": [
-              "pm.test('versión nueva', () => { const r = pm.response.json(); pm.expect(r.actual.nivelRiesgo).to.eql('MODERADO'); pm.expect(r.historial[0].version).to.eql(r.actual.version); });"
+              "pm.test('versión nueva', () => { const r = pm.response.json(); pm.expect(r.actual.nivelRiesgo).to.eql('MODERADO'); pm.expect(r.actual.evaluacion.factores.ingresos).to.eql({nivel: 'MEDIO', peso: 60}); pm.expect(r.historial[0].version).to.eql(r.actual.version); });"
             ]
           }
         }

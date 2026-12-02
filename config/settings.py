@@ -59,6 +59,10 @@ COMISIONES_MAXIMO_ORDENES = 1000
 # Tope del monto de libre manejo que un inversionista puede autorizar (USD).
 MONTO_AUTORIZADO_MAXIMO = int(os.environ.get('MS12_MONTO_AUTORIZADO_MAXIMO', '1000000'))
 MENSAJE_LARGO_MAXIMO = 2000
+# Salario mínimo mensual de Colombia en USD para el perfil de riesgo (ingresos en salarios
+# mínimos). 2026: SMMLV $1.750.905 COP (Decreto 0159 de 2026) / TRM $3.126,08 ≈ USD 560,10.
+# Se actualiza por entorno cuando cambien el decreto o la TRM de referencia.
+SALARIO_MINIMO_USD = os.environ.get('MS12_SALARIO_MINIMO_USD', '560.10')
 
 # inf02 RabbitMQ. OrdenFirmada la consume ms04 en /critico; el Shovel copia todo a /soporte
 # (ms08 y el registro de auditoría de ms09), así que todos los eventos salen por /critico.
