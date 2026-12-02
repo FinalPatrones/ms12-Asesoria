@@ -185,31 +185,18 @@ class PerfilInversionTests(Base):
             self.assertEqual(set(r.json()['errores']), {'dependientes'}, dependientes)
         self.assertEqual(PerfilInversion.objects.count(), 0)
 
-    def test_el_comisionista_asociado_confirma_los_dependientes(self):
-        ruta = f'/asesoria/clientes/{INV}/perfil-inversion/confirmar-dependientes'
+    def test_los_dependientes_los_declara_el_cliente_sin_confirmacion(self):
         self.asociar()
-        self.assertEqual(self.com('POST', ruta).json()['error'], 'SIN_PERFIL')
-        self.inv('PUT', '/asesoria/perfil-inversion', PERFIL)
-        # Solo el comisionista vigente del cliente, y solo con POST.
-        self.assertEqual(self.com('POST', ruta, usuario=OTRO_COM).status_code, 404)
-        self.assertEqual(self.inv('POST', ruta).status_code, 403)
-        self.assertEqual(self.com('GET', ruta).status_code, 405)
-        with self.captureOnCommitCallbacks(execute=True):
-            r = self.com('POST', ruta)
-        self.assertEqual(r.status_code, 200, r.content)
-        confirmados = r.json()['actual']['dependientesConfirmados']
-        self.assertEqual(confirmados['por'], str(COM))
-        self.assertEqual(self.avisos.call_args.args[:2], (INV, 'asesoria.perfilInversion'))
-        self.assertTrue(Bitacora.objects.filter(accion='DEPENDIENTES_CONFIRMADOS').exists())
-        # Confirmar otra vez no cambia nada.
-        self.assertEqual(self.com('POST', ruta).json()['actual']['dependientesConfirmados'], confirmados)
-        self.assertEqual(Bitacora.objects.filter(accion='DEPENDIENTES_CONFIRMADOS').count(), 1)
-        # Versión nueva con los mismos dependientes: la confirmación se conserva.
-        r = self.inv('PUT', '/asesoria/perfil-inversion', {**PERFIL, 'horizonte': 'LARGO'})
-        self.assertEqual(r.json()['actual']['dependientesConfirmados'], confirmados)
-        # Si cambian, hay que volver a confirmarlos.
+        r = self.inv('PUT', '/asesoria/perfil-inversion', PERFIL)
+        self.assertNotIn('dependientesConfirmados', r.json()['actual'])
+        # El comisionista solo consulta: ya no hay endpoint para confirmar.
+        self.assertEqual(self.com('POST', f'/asesoria/clientes/{INV}/perfil-inversion/confirmar-dependientes')
+                         .status_code, 404)
+        self.assertEqual(self.com('GET', f'/asesoria/clientes/{INV}/perfil-inversion').json()['actual']['dependientes'],
+                         1)
+        # El cliente los cambia cuando quiera: versión nueva con el nivel recalculado.
         r = self.inv('PUT', '/asesoria/perfil-inversion', {**PERFIL, 'dependientes': 3})
-        self.assertIsNone(r.json()['actual']['dependientesConfirmados'])
+        self.assertEqual((r.json()['actual']['version'], r.json()['actual']['dependientes']), (2, 3))
         self.assertEqual(r.json()['actual']['nivelRiesgo'], 'MODERADO')  # Medio (60 %) + Bajo (40 %) = 1,6
 
     def test_version_anterior_sin_factores(self):
@@ -219,9 +206,6 @@ class PerfilInversionTests(Base):
         actual = self.inv('GET', '/asesoria/perfil-inversion').json()['actual']
         self.assertEqual((actual['nivelRiesgo'], actual['evaluacion'], actual['dependientes']),
                          ('AGRESIVO', None, None))
-        self.asociar()
-        self.assertEqual(self.com('POST', f'/asesoria/clientes/{INV}/perfil-inversion/confirmar-dependientes')
-                         .json()['error'], 'SIN_PERFIL')
 
     def test_conflicto_de_version(self):
         with mock.patch.object(PerfilInversion.objects, 'create', side_effect=__import__('django').db.IntegrityError):

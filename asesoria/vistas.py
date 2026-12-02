@@ -516,12 +516,10 @@ def _evaluacion_json(p: PerfilInversion) -> dict | None:
 
 
 def perfil_inversion_json(p: PerfilInversion) -> dict:
-    confirmados = ({'por': str(p.dependientes_confirmados_por), 'en': iso(p.dependientes_confirmados_en)}
-                   if p.dependientes_confirmados_en else None)
     return {'version': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
             'objetivos': p.objetivos, 'toleranciaPerdida': p.tolerancia_perdida, 'notas': p.notas or None,
             'ingresoMensualUsd': str(p.ingreso_mensual_usd) if p.ingreso_mensual_usd is not None else None,
-            'dependientes': p.dependientes, 'dependientesConfirmados': confirmados,
+            'dependientes': p.dependientes,
             'evaluacion': _evaluacion_json(p), 'creadoEn': iso(p.creado_en)}
 
 
@@ -546,13 +544,6 @@ def perfil_inversion_cliente(request, cliente_id):
     a = _cliente(request, cliente_id)
     return JsonResponse(_perfil_e_historial(a.inversionista_id))
 
-
-@autenticado(COMISIONISTA, metodos=('POST',))
-def confirmar_dependientes(request, cliente_id):
-    """El comisionista vigente confirma los dependientes económicos de su cliente."""
-    a = _cliente(request, cliente_id)
-    reglas.confirmar_dependientes(a, request.usuario)
-    return JsonResponse(_perfil_e_historial(a.inversionista_id))
 
 
 # ---------------------------------------------------------------- comisiones del comisionista (HU-56)
