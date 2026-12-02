@@ -525,16 +525,12 @@ def _leer_perfil_inversion(d: dict) -> dict:
 def guardar_perfil_inversion(inversionista: uuid.UUID, datos: dict) -> PerfilInversion:
     """Guarda una versión nueva (nunca edita la anterior) y avisa al comisionista vigente.
 
-    Si el número de dependientes no cambió y el comisionista ya lo había confirmado, la
-    confirmación pasa a la versión nueva; si cambió, hay que volver a confirmarlo."""
+    Los ingresos y los dependientes los declara el inversionista y no requieren confirmación
+    del comisionista; puede cambiarlos cuando quiera con una versión nueva."""
     campos = _leer_perfil_inversion(datos)
     try:
         with transaction.atomic():
             ultima = PerfilInversion.objects.filter(inversionista_id=inversionista).order_by('-version').first()
-            if ultima is not None and ultima.dependientes_confirmados_en is not None \
-                    and ultima.dependientes == campos['dependientes']:
-                campos['dependientes_confirmados_por'] = ultima.dependientes_confirmados_por
-                campos['dependientes_confirmados_en'] = ultima.dependientes_confirmados_en
             p = PerfilInversion.objects.create(inversionista_id=inversionista,
                                                version=ultima.version + 1 if ultima else 1, **campos)
             a = vigente_de_inversionista(inversionista)
@@ -548,26 +544,4 @@ def guardar_perfil_inversion(inversionista: uuid.UUID, datos: dict) -> PerfilInv
                 _aviso(a.comisionista_id, 'asesoria.perfilInversion', datos_evento)
     except IntegrityError as exc:
         raise ReglaAsesoria('CONFLICTO', 'Otro cambio del perfil se guardó al mismo tiempo; intente de nuevo') from exc
-    return p
-
-
-def confirmar_dependientes(a: Asociacion, comisionista: uuid.UUID) -> PerfilInversion:
-    """El comisionista vigente confirma el número de dependientes de la versión actual.
-
-    Solo marca quién y cuándo lo confirmó: no cambia los datos que dio el cliente ni el
-    nivel. Requiere un perfil con el modelo ponderado (con dependientes)."""
-    with transaction.atomic():
-        p = (PerfilInversion.objects.select_for_update().filter(inversionista_id=a.inversionista_id)
-             .order_by('-version').first())
-        if p is None or p.dependientes is None:
-            raise ReglaAsesoria('SIN_PERFIL', 'El cliente aún no ha registrado sus dependientes económicos', 409)
-        if p.dependientes_confirmados_en is None:
-            p.dependientes_confirmados_por = comisionista
-            p.dependientes_confirmados_en = timezone.now()
-            p.save(update_fields=['dependientes_confirmados_por', 'dependientes_confirmados_en'])
-            _bitacora(a, comisionista, 'DEPENDIENTES_CONFIRMADOS', version=p.version, dependientes=p.dependientes)
-            _aviso(a.inversionista_id, 'asesoria.perfilInversion',
-                   {'usuarioId': str(a.inversionista_id), 'inversionistaId': str(a.inversionista_id),
-                    'versionPerfil': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
-                    'comisionistaId': str(comisionista), 'dependientesConfirmados': True})
     return p

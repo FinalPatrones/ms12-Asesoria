@@ -240,9 +240,6 @@ class PerfilInversion(models.Model):
     # después se actualiza el salario de referencia.
     salario_minimo_usd = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     puntaje_riesgo = models.DecimalField(max_digits=3, decimal_places=2, null=True, blank=True)
-    # El comisionista vigente confirma el número de dependientes al revisar el perfil.
-    dependientes_confirmados_por = models.UUIDField(null=True, blank=True)
-    dependientes_confirmados_en = models.DateTimeField(null=True, blank=True)
     creado_en = models.DateTimeField(auto_now_add=True)
 
     class Meta:

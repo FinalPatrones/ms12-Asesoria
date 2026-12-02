@@ -291,7 +291,7 @@ paths:
     get:
       tags: [Perfil de inversión]
       summary: Perfil de inversión vigente y su historial (HU-65, CU-30)
-      responses: {'200': {description: '{ actual: PerfilInversion | null, historial: [...], salarioMinimoUsd }. Cada versión trae nivelRiesgo, ingresoMensualUsd, dependientes, dependientesConfirmados { por, en } | null y evaluacion { salarioMinimoUsd, ingresoEnSalariosMinimos, factores, puntaje, nivel } | null (null en versiones anteriores al modelo ponderado).'}}
+      responses: {'200': {description: '{ actual: PerfilInversion | null, historial: [...], salarioMinimoUsd }. Cada versión trae nivelRiesgo, ingresoMensualUsd, dependientes y evaluacion { salarioMinimoUsd, ingresoEnSalariosMinimos, factores, puntaje, nivel } | null (null en versiones anteriores al modelo ponderado).'}}
     put:
       tags: [Perfil de inversión]
       summary: Guarda una versión nueva (nunca edita la anterior)
@@ -307,18 +307,6 @@ paths:
       summary: Perfil de inversión de un cliente vigente
       parameters: [{$ref: '#/components/parameters/clienteId'}]
       responses: {'200': {description: '{ actual, historial }'}, '404': {$ref: '#/components/responses/Error'}}
-  /asesoria/clientes/{clienteId}/perfil-inversion/confirmar-dependientes:
-    post:
-      tags: [Comisionista]
-      summary: El comisionista vigente confirma los dependientes económicos del cliente
-      description: >-
-        Marca quién y cuándo confirmó el dato en la versión vigente (no cambia los datos ni el nivel).
-        Se conserva en versiones nuevas mientras el número de dependientes no cambie.
-      parameters: [{$ref: '#/components/parameters/clienteId'}]
-      responses:
-        '200': {description: '{ actual, historial, salarioMinimoUsd }'}
-        '404': {$ref: '#/components/responses/Error'}
-        '409': {description: SIN_PERFIL (el cliente no ha registrado sus dependientes)}
   /asesoria/comisiones:
     get:
       tags: [Comisionista]
