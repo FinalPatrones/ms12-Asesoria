@@ -50,15 +50,22 @@ components:
         justificacion: {type: string, description: Se guarda en el plan si la orden excede el monto}
     PerfilInversion:
       type: object
-      required: [nivelRiesgo, horizonte, objetivos, toleranciaPerdida]
+      description: >-
+        El nivel de riesgo lo calcula ms12 (02-dic) con el modelo ponderado: ingresos mensuales en
+        salarios mínimos de Colombia en USD (60 %; < 4 Bajo, 4 a 10 Medio, > 10 Alto) y dependientes
+        económicos (40 %; ≥ 3 Bajo, 1–2 Medio, 0 Alto). Puntaje = 0,6 × ingresos + 0,4 × dependientes
+        (Bajo = 1, Medio = 2, Alto = 3), redondeado al nivel más cercano. Bajo = CONSERVADOR,
+        Medio = MODERADO, Alto = AGRESIVO. Un nivelRiesgo enviado se ignora.
+      required: [ingresoMensualUsd, dependientes, horizonte, objetivos, toleranciaPerdida]
       properties:
-        nivelRiesgo: {type: string, enum: [CONSERVADOR, MODERADO, AGRESIVO]}
+        ingresoMensualUsd: {type: string, description: 'Ingreso mensual promedio en USD (0 a 100000000, 2 decimales)'}
+        dependientes: {type: integer, minimum: 0, maximum: 30}
         horizonte: {type: string, enum: [CORTO, MEDIANO, LARGO]}
         objetivos: {type: array, minItems: 1, maxItems: 5, items: {type: string, maxLength: 120}}
         toleranciaPerdida: {type: integer, minimum: 0, maximum: 100, description: Porcentaje}
         notas: {type: string, maxLength: 1000}
-      example: {nivelRiesgo: MODERADO, horizonte: MEDIANO, objetivos: [Jubilación, Comprar vivienda],
-                toleranciaPerdida: 15, notas: Prefiero tecnología}
+      example: {ingresoMensualUsd: '3000', dependientes: 1, horizonte: MEDIANO,
+                objetivos: [Jubilación, Comprar vivienda], toleranciaPerdida: 15, notas: Prefiero tecnología}
   responses:
     Error: {description: Error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
 security:
@@ -284,7 +291,7 @@ paths:
     get:
       tags: [Perfil de inversión]
       summary: Perfil de inversión vigente y su historial (HU-65, CU-30)
-      responses: {'200': {description: '{ actual: PerfilInversion | null, historial: [...] }'}}
+      responses: {'200': {description: '{ actual: PerfilInversion | null, historial: [...], salarioMinimoUsd }. Cada versión trae nivelRiesgo, ingresoMensualUsd, dependientes, dependientesConfirmados { por, en } | null y evaluacion { salarioMinimoUsd, ingresoEnSalariosMinimos, factores, puntaje, nivel } | null (null en versiones anteriores al modelo ponderado).'}}
     put:
       tags: [Perfil de inversión]
       summary: Guarda una versión nueva (nunca edita la anterior)
@@ -300,6 +307,18 @@ paths:
       summary: Perfil de inversión de un cliente vigente
       parameters: [{$ref: '#/components/parameters/clienteId'}]
       responses: {'200': {description: '{ actual, historial }'}, '404': {$ref: '#/components/responses/Error'}}
+  /asesoria/clientes/{clienteId}/perfil-inversion/confirmar-dependientes:
+    post:
+      tags: [Comisionista]
+      summary: El comisionista vigente confirma los dependientes económicos del cliente
+      description: >-
+        Marca quién y cuándo confirmó el dato en la versión vigente (no cambia los datos ni el nivel).
+        Se conserva en versiones nuevas mientras el número de dependientes no cambie.
+      parameters: [{$ref: '#/components/parameters/clienteId'}]
+      responses:
+        '200': {description: '{ actual, historial, salarioMinimoUsd }'}
+        '404': {$ref: '#/components/responses/Error'}
+        '409': {description: SIN_PERFIL (el cliente no ha registrado sus dependientes)}
   /asesoria/comisiones:
     get:
       tags: [Comisionista]

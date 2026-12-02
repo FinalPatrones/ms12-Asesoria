@@ -38,7 +38,7 @@ from ..models import (
     Plan,
     SolicitudRevision,
 )
-from . import externos, tiempo_real
+from . import externos, riesgo, tiempo_real
 from .sobre import crear_sobre
 
 CENTAVO = Decimal('0.01')
@@ -470,11 +470,35 @@ def cancelar_solicitud(solicitud: SolicitudRevision, inversionista: uuid.UUID) -
 
 # ---------------------------------------------------------------- perfil de inversión (HU-65)
 
+INGRESO_MAXIMO_USD = Decimal('100000000')
+DEPENDIENTES_MAXIMO = 30
+
+
+def _leer_ingreso(valor, errores: dict) -> Decimal | None:
+    """Ingreso mensual promedio en USD: número de 0 a 100.000.000 con hasta 2 decimales."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float, str)):
+        errores['ingresoMensualUsd'] = 'monto en USD de 0 a 100000000'
+        return None
+    try:
+        ingreso = Decimal(str(valor).strip())
+    except ArithmeticError:
+        ingreso = None
+    if ingreso is None or not ingreso.is_finite() or not 0 <= ingreso <= INGRESO_MAXIMO_USD \
+            or ingreso != ingreso.quantize(Decimal('0.01')):
+        errores['ingresoMensualUsd'] = 'monto en USD de 0 a 100000000'
+        return None
+    return ingreso.quantize(Decimal('0.01'))
+
+
 def _leer_perfil_inversion(d: dict) -> dict:
+    """Valida el perfil. El nivel de riesgo ya no lo elige el cliente: se calcula con los
+    ingresos y los dependientes (``servicios/riesgo.py``); un ``nivelRiesgo`` enviado se ignora."""
     errores = {}
-    riesgo = d.get('nivelRiesgo')
-    if riesgo not in PerfilInversion.Riesgo.values:
-        errores['nivelRiesgo'] = ' | '.join(PerfilInversion.Riesgo.values)
+    ingreso = _leer_ingreso(d.get('ingresoMensualUsd'), errores)
+    dependientes = d.get('dependientes')
+    if not isinstance(dependientes, int) or isinstance(dependientes, bool) \
+            or not 0 <= dependientes <= DEPENDIENTES_MAXIMO:
+        errores['dependientes'] = f'número entero de 0 a {DEPENDIENTES_MAXIMO}'
     horizonte = d.get('horizonte')
     if horizonte not in PerfilInversion.Horizonte.values:
         errores['horizonte'] = ' | '.join(PerfilInversion.Horizonte.values)
@@ -491,16 +515,26 @@ def _leer_perfil_inversion(d: dict) -> dict:
         errores['notas'] = 'hasta 1000 caracteres'
     if errores:
         raise ReglaAsesoria('DATOS_INVALIDOS', 'Perfil de inversión inválido', 400, errores)
-    return {'nivel_riesgo': riesgo, 'horizonte': horizonte, 'objetivos': [o.strip() for o in objetivos],
-            'tolerancia_perdida': tolerancia, 'notas': notas}
+    evaluacion = riesgo.evaluar(ingreso, dependientes)
+    return {'nivel_riesgo': evaluacion['nivel_riesgo'], 'horizonte': horizonte,
+            'objetivos': [o.strip() for o in objetivos], 'tolerancia_perdida': tolerancia, 'notas': notas,
+            'ingreso_mensual_usd': ingreso, 'dependientes': dependientes,
+            'salario_minimo_usd': evaluacion['salario_minimo_usd'], 'puntaje_riesgo': evaluacion['puntaje']}
 
 
 def guardar_perfil_inversion(inversionista: uuid.UUID, datos: dict) -> PerfilInversion:
-    """Guarda una versión nueva (nunca edita la anterior) y avisa al comisionista vigente."""
+    """Guarda una versión nueva (nunca edita la anterior) y avisa al comisionista vigente.
+
+    Si el número de dependientes no cambió y el comisionista ya lo había confirmado, la
+    confirmación pasa a la versión nueva; si cambió, hay que volver a confirmarlo."""
     campos = _leer_perfil_inversion(datos)
     try:
         with transaction.atomic():
             ultima = PerfilInversion.objects.filter(inversionista_id=inversionista).order_by('-version').first()
+            if ultima is not None and ultima.dependientes_confirmados_en is not None \
+                    and ultima.dependientes == campos['dependientes']:
+                campos['dependientes_confirmados_por'] = ultima.dependientes_confirmados_por
+                campos['dependientes_confirmados_en'] = ultima.dependientes_confirmados_en
             p = PerfilInversion.objects.create(inversionista_id=inversionista,
                                                version=ultima.version + 1 if ultima else 1, **campos)
             a = vigente_de_inversionista(inversionista)
@@ -514,4 +548,26 @@ def guardar_perfil_inversion(inversionista: uuid.UUID, datos: dict) -> PerfilInv
                 _aviso(a.comisionista_id, 'asesoria.perfilInversion', datos_evento)
     except IntegrityError as exc:
         raise ReglaAsesoria('CONFLICTO', 'Otro cambio del perfil se guardó al mismo tiempo; intente de nuevo') from exc
+    return p
+
+
+def confirmar_dependientes(a: Asociacion, comisionista: uuid.UUID) -> PerfilInversion:
+    """El comisionista vigente confirma el número de dependientes de la versión actual.
+
+    Solo marca quién y cuándo lo confirmó: no cambia los datos que dio el cliente ni el
+    nivel. Requiere un perfil con el modelo ponderado (con dependientes)."""
+    with transaction.atomic():
+        p = (PerfilInversion.objects.select_for_update().filter(inversionista_id=a.inversionista_id)
+             .order_by('-version').first())
+        if p is None or p.dependientes is None:
+            raise ReglaAsesoria('SIN_PERFIL', 'El cliente aún no ha registrado sus dependientes económicos', 409)
+        if p.dependientes_confirmados_en is None:
+            p.dependientes_confirmados_por = comisionista
+            p.dependientes_confirmados_en = timezone.now()
+            p.save(update_fields=['dependientes_confirmados_por', 'dependientes_confirmados_en'])
+            _bitacora(a, comisionista, 'DEPENDIENTES_CONFIRMADOS', version=p.version, dependientes=p.dependientes)
+            _aviso(a.inversionista_id, 'asesoria.perfilInversion',
+                   {'usuarioId': str(a.inversionista_id), 'inversionistaId': str(a.inversionista_id),
+                    'versionPerfil': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
+                    'comisionistaId': str(comisionista), 'dependientesConfirmados': True})
     return p

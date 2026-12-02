@@ -30,7 +30,7 @@ from .models import (
     Plan,
     SolicitudRevision,
 )
-from .servicios import externos, reglas, tiempo_real
+from .servicios import externos, reglas, riesgo, tiempo_real
 from .servicios.sobre import iso
 
 INVERSIONISTA = 'INVERSIONISTA'
@@ -497,21 +497,44 @@ def cancelar_solicitud(request, solicitud_id):
 
 # ---------------------------------------------------------------- perfil de inversión (HU-65)
 
+def _evaluacion_json(p: PerfilInversion) -> dict | None:
+    """Factores del modelo ponderado (60 % ingresos, 40 % dependientes); ``None`` en las
+    versiones anteriores al 02-dic, cuyo nivel eligió el cliente."""
+    if p.ingreso_mensual_usd is None or p.dependientes is None:
+        return None
+    e = riesgo.evaluar(p.ingreso_mensual_usd, p.dependientes, p.salario_minimo_usd)
+    return {
+        'salarioMinimoUsd': str(e['salario_minimo_usd']),
+        'ingresoEnSalariosMinimos': str(e['salarios_minimos']),
+        'factores': {
+            'ingresos': {'nivel': riesgo.NOMBRES[e['nivel_ingresos']], 'peso': 60},
+            'dependientes': {'nivel': riesgo.NOMBRES[e['nivel_dependientes']], 'peso': 40},
+        },
+        'puntaje': str(p.puntaje_riesgo if p.puntaje_riesgo is not None else e['puntaje']),
+        'nivel': riesgo.NOMBRES[e['nivel']],
+    }
+
+
 def perfil_inversion_json(p: PerfilInversion) -> dict:
+    confirmados = ({'por': str(p.dependientes_confirmados_por), 'en': iso(p.dependientes_confirmados_en)}
+                   if p.dependientes_confirmados_en else None)
     return {'version': p.version, 'nivelRiesgo': p.nivel_riesgo, 'horizonte': p.horizonte,
             'objetivos': p.objetivos, 'toleranciaPerdida': p.tolerancia_perdida, 'notas': p.notas or None,
-            'creadoEn': iso(p.creado_en)}
+            'ingresoMensualUsd': str(p.ingreso_mensual_usd) if p.ingreso_mensual_usd is not None else None,
+            'dependientes': p.dependientes, 'dependientesConfirmados': confirmados,
+            'evaluacion': _evaluacion_json(p), 'creadoEn': iso(p.creado_en)}
 
 
 def _perfil_e_historial(inversionista: uuid.UUID) -> dict:
     versiones = list(PerfilInversion.objects.filter(inversionista_id=inversionista).order_by('-version')[:50])
     return {'actual': perfil_inversion_json(versiones[0]) if versiones else None,
-            'historial': [perfil_inversion_json(p) for p in versiones]}
+            'historial': [perfil_inversion_json(p) for p in versiones],
+            'salarioMinimoUsd': str(riesgo.salario_minimo_usd())}
 
 
 @autenticado(INVERSIONISTA, metodos=('GET', 'PUT'))
 def perfil_inversion(request):
-    """El perfil vigente y su historial; PUT guarda una versión nueva."""
+    """El perfil vigente y su historial; PUT guarda una versión nueva con el nivel calculado."""
     if request.method == 'PUT':
         reglas.guardar_perfil_inversion(request.usuario, request.datos)
     return JsonResponse(_perfil_e_historial(request.usuario))
@@ -521,6 +544,14 @@ def perfil_inversion(request):
 def perfil_inversion_cliente(request, cliente_id):
     """El comisionista consulta el perfil de un cliente vigente (para definir su estrategia)."""
     a = _cliente(request, cliente_id)
+    return JsonResponse(_perfil_e_historial(a.inversionista_id))
+
+
+@autenticado(COMISIONISTA, metodos=('POST',))
+def confirmar_dependientes(request, cliente_id):
+    """El comisionista vigente confirma los dependientes económicos de su cliente."""
+    a = _cliente(request, cliente_id)
+    reglas.confirmar_dependientes(a, request.usuario)
     return JsonResponse(_perfil_e_historial(a.inversionista_id))
 
 
